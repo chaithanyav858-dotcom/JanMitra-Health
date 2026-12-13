@@ -1,0 +1,5 @@
+.env
+node_modules/
+janmitra.db
+janmitra.db-*
+users.json

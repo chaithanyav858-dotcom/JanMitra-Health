@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JanMitra Health – Dial 471</title>
+<style>
+:root{--bg:#f3efe6;--ink:#1d2a24;--key:#fffdf8;--line:#cfc7b4;--go:#1f7a4d;--end:#c0392b;--mute:#6b7469}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1512;--ink:#e8efe9;--key:#17211c;--line:#2b3a32;--go:#3fbf81;--end:#e5584a;--mute:#8a9a8f}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:Georgia,serif;display:flex;justify-content:center}
+main{width:100%;max-width:400px;padding:20px;display:flex;flex-direction:column;gap:12px}
+h1{margin:0;font-size:22px}.sub{margin:2px 0 0;color:var(--mute);font-size:14px}
+select,input{width:100%;padding:12px;font:16px Georgia,serif;border:1.5px solid var(--line);border-radius:10px;background:var(--key);color:var(--ink)}
+#num{font:600 38px ui-monospace,monospace;letter-spacing:.12em;text-align:center;min-height:46px;border:1.5px solid var(--line);border-radius:14px;padding:8px}
+#status{text-align:center;color:var(--mute);font-size:14px}
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.pad button{aspect-ratio:1.6;font:600 26px ui-monospace,monospace;background:var(--key);color:var(--ink);border:1.5px solid var(--line);border-radius:14px}
+.row{display:grid;grid-template-columns:1fr 2fr;gap:10px}
+.row button,#talk,#end{height:56px;border-radius:28px;border:0;font:600 17px Georgia,serif;color:#fff;background:var(--go)}
+#del{background:none;color:var(--ink);border:1.5px solid var(--line)}#end{background:var(--end)}
+#talk.on{background:var(--end)}#log{max-height:240px;overflow:auto;line-height:1.45;font-size:15px}#log p{margin:0 0 8px}.u{color:var(--mute)}
+.call .setup,.call .pad,.call .row{display:none}.setup,.pad,.row{display:grid}.setup{gap:10px}#live{display:none;flex-direction:column;gap:10px}.call #live{display:flex}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--go)}
+a{color:var(--mute);font-size:13px}#ring{position:fixed;top:0;left:0;right:0;z-index:9;padding:14px;background:var(--go);color:#fff;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}#ring[hidden]{display:none}#ring button{height:44px;padding:0 22px;border-radius:22px;border:0;font:600 16px Georgia,serif}#ans{background:#fff;color:#1f7a4d}#dec{background:var(--end);color:#fff}.demo{display:inline-block;margin:8px 0 0;padding:3px 10px;border:1.5px solid var(--end);border-radius:12px;color:var(--end);font-size:12px}.call.pick .pad{display:grid}
+</style></head><body><div id="ring" hidden><span>📞 <b>JanMitra Health</b> is calling you<br><small id="ringinfo"></small></span><button id="ans">Answer</button><button id="dec">Decline</button></div>
+<main id="app">
+<div><h1>JanMitra Health</h1><p class="sub">Dial 471 to reach the AI hospital receptionist.</p><p class="demo">Demo with synthetic data only.</p></div>
+<div class="setup">
+ <input id="phone" type="tel" placeholder="Your phone for SMS, e.g. +919876543210">
+</div>
+<div id="num"></div><div id="status">Enter 471, then press Call</div>
+<div class="pad" id="pad"></div>
+<div class="row"><button id="del" aria-label="Delete">⌫</button><button id="call">Call</button></div>
+<div id="live"><div id="log" aria-live="polite"></div><button id="talk">Tap to speak</button><input id="typed" placeholder="Or type your answer, then press Enter"><button id="end">End call</button></div>
+<a href="#" id="rem">Demo: run reminder check now</a>
+</main>
+<script>
+const $=i=>document.getElementById(i);let dial="",sid=null,rec=null,chunks=[],player=null;
+["1","2","3","4","5","6","7","8","9","*","0","#"].forEach(k=>{const b=document.createElement("button");b.textContent=k;b.onclick=()=>keypress(k);$("pad").appendChild(b)});
+$("del").onclick=()=>{dial=dial.slice(0,-1);$("num").textContent=dial};
+const log=(c,t)=>{const p=document.createElement("p");p.className=c;p.textContent=t;$("log").appendChild(p);$("log").scrollTop=1e9};
+let outbound=false,ringing=null,ringTimer=null,gen=0,cur=null,discard=false,force=false;
+function stopAudio(){gen++;cur&&cur.pause();try{speechSynthesis.cancel()}catch(e){}}
+const getAudio=c=>c.audio?Promise.resolve(c.audio):c.lazy?(c.p=c.p||fetch("/api/tts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:c.text,lang:c.lang})}).then(r=>r.json()).then(j=>j.audio).catch(()=>null)):Promise.resolve(null);
+function playOne(c,audio){return new Promise(res=>{if(audio){const a=new Audio("data:audio/wav;base64,"+audio);cur=a;a.onended=res;a.onerror=res;a.play().catch(res)}else{$("status").textContent="Voice unavailable (see the terminal for TTS failed)";try{const u=new SpeechSynthesisUtterance(c.text);u.lang=c.lang||"en-IN";u.onend=res;u.onerror=res;speechSynthesis.speak(u)}catch(e){res()}}})}
+function speak(clips,after){stopAudio();const g=gen;(async()=>{for(let i=0;i<clips.length;i++){if(g!==gen)return;if(clips[i+1])getAudio(clips[i+1]);const a=await getAudio(clips[i]);if(g!==gen)return;await playOne(clips[i],a)}if(g===gen&&after)after()})()}
+function keypress(k){if(sid&&$("app").classList.contains("pick")){stopAudio();if(rec){discard=true;rec.stop()}turn({text:k});return}if(dial.length<12){dial+=k;$("num").textContent=dial}}
+const post=(u,b)=>fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}).then(r=>r.json());
+function show(r){if(!r.text&&!r.clips){$("status").textContent="Error: "+(r.error||"no reply")+" (see the VS Code terminal)";return}
+const clips=r.clips||[{text:r.text,audio:r.audio,lang:r.lang}];clips.forEach(c=>log("a",c.text));speak(clips,()=>{if(!r.done)listen()});
+if(r.langSet)$("app").classList.remove("pick");
+$("status").textContent=r.done?"All done. End the call to get your SMS.":($("app").classList.contains("pick")?"Press # for an emergency, or a number to choose your language":"Connected")}
+$("call").onclick=async()=>{
+  if(dial!=="471")return $("status").textContent="Number not in service. Dial 471.";
+  if(!/^\+?\d{10,13}$/.test($("phone").value.replace(/\s/g,""))){$("phone").focus();return $("status").textContent="Type your phone number in the box above, then press Call."}
+  $("status").textContent="Calling…";
+  const r=await post("/api/start",{phone:$("phone").value.replace(/\s/g,"")});
+  sid=r.sid;$("app").classList.add("call","pick");$("log").innerHTML="";show(r)};
+async function turn(body){if(outbound){outbound=false;$("app").classList.remove("pick")}$("status").textContent="Thinking…";const r=await post("/api/turn",{sid,...body});if(r.heard)log("u","You: "+r.heard);show(r)}
+$("typed").onkeydown=e=>{if(e.key==="Enter"&&e.target.value){const t=e.target.value;e.target.value="";turn({text:t})}};
+async function listen(){
+ if(!sid||rec)return;
+ try{
+  const st=await navigator.mediaDevices.getUserMedia({audio:true});
+  const ctx=new AudioContext(),an=ctx.createAnalyser();an.fftSize=1024;ctx.createMediaStreamSource(st).connect(an);
+  const buf=new Uint8Array(an.fftSize);rec=new MediaRecorder(st);chunks=[];discard=false;force=false;
+  rec.ondataavailable=e=>chunks.push(e.data);
+  let spoke=false,last=0;const t0=Date.now();
+  const iv=setInterval(()=>{an.getByteTimeDomainData(buf);let m=0;for(const v of buf)m=Math.max(m,Math.abs(v-128));const n=Date.now();
+   if(m>16){spoke=true;last=n}
+   if(rec&&rec.state==="recording"&&((spoke&&n-last>1000)||(!spoke&&n-t0>10000)||n-t0>20000))rec.stop()},100);
+  rec.onstop=async()=>{clearInterval(iv);ctx.close();st.getTracks().forEach(t=>t.stop());const mime=rec.mimeType;rec=null;
+   $("talk").classList.remove("on");$("talk").textContent="Tap to speak";
+   if(discard||!sid||(!spoke&&!force)){if(sid&&!discard)$("status").textContent="I did not hear anything. Tap to speak.";return}
+   const blob=new Blob(chunks,{type:mime});const b64=await new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result.split(",")[1]);f.readAsDataURL(blob)});turn({audio:b64,mime})};
+  rec.start();$("talk").classList.add("on");$("talk").textContent="Listening… (tap to send)";$("status").textContent="Listening…";
+ }catch(e){$("status").textContent="Microphone blocked. Click the lock icon in the address bar and allow the microphone."}
+}
+$("talk").onclick=()=>{if(rec){force=true;rec.stop()}else listen()};
+$("end").onclick=async()=>{await post("/api/end",{sid});stopAudio();if(rec){discard=true;rec.stop()}sid=null;dial="";$("num").textContent="";$("app").classList.remove("call","pick");$("status").textContent="Call ended. Check your SMS."};
+$("rem").onclick=async e=>{e.preventDefault();const r=await post("/api/test-reminders",{});$("status").textContent="Sent "+(r.sent||0)+" reminder(s). A reminder call will ring on this page within 3 seconds."};
+function ringBeep(){try{const c=new AudioContext(),o=c.createOscillator();o.frequency.value=700;o.connect(c.destination);o.start();setTimeout(()=>{o.stop();c.close()},400)}catch(e){}}
+function stopRing(){clearInterval(ringTimer);$("ring").hidden=true}
+async function poll(){if(sid||ringing)return;try{const r=await (await fetch("/api/outbound/ringing?phone="+encodeURIComponent($("phone").value))).json();if(r.call){ringing=r.call;$("ringinfo").textContent="Appointment reminder for "+r.call.name;$("ring").hidden=false;ringBeep();ringTimer=setInterval(ringBeep,1200)}}catch(e){}}
+setInterval(poll,3000);
+$("ans").onclick=async()=>{const id=ringing.id;ringing=null;stopRing();const r=await post("/api/outbound/answer",{id});if(!r.sid){$("status").textContent="Call could not be connected";return}sid=r.sid;outbound=true;$("app").classList.add("call","pick");$("log").innerHTML="";show(r)};
+$("dec").onclick=()=>{post("/api/outbound/decline",{id:ringing.id});ringing=null;stopRing()};
+</script></body></html>
