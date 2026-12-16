@@ -99,12 +99,12 @@ const SOS_WORDS = /emergenc|ambulance|\burgent|help me|save me|\bdying\b|acciden
 export function menuEmergency(s, texts) {      // at the language menu: caller said something urgent instead of picking a language (any language)
   const low = texts.filter(Boolean).map(x => x.toLowerCase());
   const rf = safetyCheck(low);
-  if (rf && rf.urgency === "HIGH") { note(s, "caller", low[0] || ""); log(s, "red_flag", rf); return escalate(s, "HIGH", `${rf.label} (said at language menu): "${rf.matched}"`, rf.suicide ? SUICIDE_MSG : EMERGENCY_MSG); }
+  if (rf && rf.urgency === "HIGH") { note(s, "caller", low[0] || ""); log(s, "red_flag", rf); return escalate(s, "HIGH", `${rf.label} (said at main menu): "${rf.matched}"`, rf.suicide ? SUICIDE_MSG : EMERGENCY_MSG); }
   const kw = low.map(x => x.match(SOS_WORDS)).find(Boolean);
-  if (kw) { note(s, "caller", low[0] || ""); return escalate(s, "HIGH", `Caller asked for emergency help at the language menu: "${kw[0]}"`, EMERGENCY_MSG); }
+  if (kw) { note(s, "caller", low[0] || ""); return escalate(s, "HIGH", `Caller asked for emergency help at the main menu: "${kw[0]}"`, EMERGENCY_MSG); }
   return null;
 }
-export function emergencyKey(s) { note(s, "caller", "[pressed # for emergency]"); return escalate(s, "HIGH", "Caller pressed # (emergency) at the language menu, before giving any details", EMERGENCY_MSG); }   // skips language, name and intent
+export function emergencyKey(s) { note(s, "caller", "[pressed 1 for emergency]"); return escalate(s, "HIGH", "Caller pressed 1 (emergency) at the main menu, before giving any details", EMERGENCY_MSG); }   // skips language, name and intent
 export function fail(s, say) {                 // 2 misunderstandings in a row: offer staff (the caller decides)
   s.lastAsk = say;
   if (++s.fails >= 2) { s.prevStep = s.step; s.step = "offerStaff"; return "I am sorry, I am having trouble understanding. Would you like me to connect you to a staff member? Please say yes or no."; }

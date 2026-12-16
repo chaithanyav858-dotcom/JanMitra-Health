@@ -46,7 +46,7 @@ const post=(u,b)=>fetch(u,{method:"POST",headers:{"Content-Type":"application/js
 function show(r){if(!r.text&&!r.clips){$("status").textContent="Error: "+(r.error||"no reply")+" (see the VS Code terminal)";return}
 const clips=r.clips||[{text:r.text,audio:r.audio,lang:r.lang}];clips.forEach(c=>log("a",c.text));speak(clips,()=>{if(!r.done)listen()});
 if(r.langSet)$("app").classList.remove("pick");
-$("status").textContent=r.done?"All done. End the call to get your SMS.":($("app").classList.contains("pick")?"Press # for an emergency, or a number to choose your language":"Connected")}
+$("status").textContent=r.done?"All done. End the call to get your SMS.":($("app").classList.contains("pick")?"Press 1 for emergency, or 2 for normal conversation":"Connected")}
 $("call").onclick=async()=>{
   if(dial!=="471")return $("status").textContent="Number not in service. Dial 471.";
   if(!/^\+?\d{10,13}$/.test($("phone").value.replace(/\s/g,""))){$("phone").focus();return $("status").textContent="Type your phone number in the box above, then press Call."}

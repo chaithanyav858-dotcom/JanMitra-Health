@@ -20,18 +20,19 @@ On Windows PowerShell, use `npm.cmd` instead of `npm` if scripts are blocked.
 
 ## The call
 
-1. **Language menu.** Press a number (1 English, 2 Kannada, 3 Hindi, 4 Tamil, 5 Telugu, 6 Malayalam, 7 Marathi, 8 Bengali, 9 Gujarati, 0 Punjabi) or say the language.
-2. **Name and request.** The assistant asks who is calling and what they need.
-3. **SMS summary** goes to the caller when the call ends.
+1. **Main menu.** Press **1** for emergency or **2** for normal conversation.
+2. **Language.** After 2, the assistant asks the caller to tell their language. The caller can name it ("Kannada", "ಕನ್ನಡ") or just start talking in it; the assistant detects the language and continues in it for the rest of the call.
+3. **Name and request.** The assistant asks who is calling and what they need.
+4. **SMS summary** goes to the caller when the call ends.
 
 ### Emergencies skip the menu
 
-At the language menu the caller can:
+At the main menu the caller can:
 
-- press **#**, or
+- press **1** (or **#**), or
 - just say what is wrong, in any language: "I have chest pain", "ಎದೆ ನೋವು", "emergency", "ambulance", "bachao".
 
-The call goes straight to staff as HIGH urgency: no language choice, name or questions first. Staff get an SMS with the caller's number, and the caller is told to stay on the line and to call 112 if a life is in danger.
+The call goes straight to staff as HIGH urgency: no name or questions first. Staff get an SMS with the caller's number, and the caller is told to stay on the line and to call 112 if a life is in danger.
 
 Later in the call, the same red-flag check runs on every sentence the caller says.
 
@@ -65,7 +66,7 @@ Checks the emergency red-flag rules against sample phrases in English, Hindi and
 
 | File | Purpose |
 |---|---|
-| `server.js` | Web server, language menu, speech, translation, SMS |
+| `server.js` | Web server, main menu, language detection, speech, translation, SMS |
 | `flow.js` | Conversation steps: identify, book, reschedule, cancel, escalate |
 | `safety.js` | Emergency red-flag rules |
 | `hospital.js` | Synthetic doctors and appointment slots |

@@ -101,10 +101,15 @@ async function reply(s, en) {
   return { clips, text: texts.join(" "), done: s.done };
 }
 const LANGS=[["kn-IN",/kannad|ಕನ್ನಡ/i],["hi-IN",/hindi|हिन्दी|हिंदी/i],["en-IN",/english|इंग्लिश/i],["ta-IN",/tamil|தமிழ்/i],["te-IN",/telugu|తెలుగు/i],["ml-IN",/malayalam|മലയാളം/i],["mr-IN",/marathi|मराठी/i],["bn-IN",/bengali|bangla|বাংলা/i],["gu-IN",/gujarati|ગુજરાતી/i],["pa-IN",/punjabi|ਪੰਜਾਬੀ/i]];
-const NUM={1:"en-IN",2:"kn-IN",3:"hi-IN",4:"ta-IN",5:"te-IN",6:"ml-IN",7:"mr-IN",8:"bn-IN",9:"gu-IN",0:"pa-IN"};
-const pickLang=t=>LANGS.find(([,r])=>r.test(t))?.[0]||NUM[(t.match(/^\D*(\d)\D*$/)||[])[1]];
-const ASK="For an emergency, press hash. Otherwise press a number on the keypad: 1 for English, 2 for Kannada, 3 for Hindi, 4 for Tamil, 5 for Telugu, 6 for Malayalam, 7 for Marathi, 8 for Bengali, 9 for Gujarati, 0 for Punjabi.";
-const MENU=[["en-IN","Welcome to JanMitra Health. For an emergency, press hash, or just tell us what is wrong."],["kn-IN","ತುರ್ತು ಸಂದರ್ಭದಲ್ಲಿ, ಹ್ಯಾಶ್ ಒತ್ತಿರಿ ಅಥವಾ ಏನಾಗಿದೆ ಎಂದು ಹೇಳಿ."],["hi-IN","आपातकाल में हैश दबाएं, या बताएं क्या हुआ है।"],["en-IN","For English, press 1."],["kn-IN","ಕನ್ನಡಕ್ಕಾಗಿ, 2 ಒತ್ತಿರಿ."],["hi-IN","हिंदी के लिए 3 दबाएं।"],["ta-IN","தமிழுக்கு 4 ஐ அழுத்தவும்."],["te-IN","తెలుగు కోసం 5 నొక్కండి."],["ml-IN","മലയാളത്തിന് 6 അമർത്തുക."],["mr-IN","मराठीसाठी 7 दाबा."],["bn-IN","বাংলার জন্য 8 চাপুন।"],["gu-IN","ગુજરાતી માટે 9 દબાવો."],["pa-IN","ਪੰਜਾਬੀ ਲਈ 0 ਦਬਾਓ।"]];
+const CODES = LANGS.map(([c]) => c);
+const pickLang = t => LANGS.find(([, r]) => r.test(t))?.[0];                 // caller named a language: "Kannada", "ಕನ್ನಡ", "I want Hindi"
+const SCRIPTS = [["kn-IN", /[ಀ-೿]/], ["hi-IN", /[ऀ-ॿ]/], ["ta-IN", /[஀-௿]/], ["te-IN", /[ఀ-౿]/], ["ml-IN", /[ഀ-ൿ]/],
+  ["bn-IN", /[ঀ-৿]/], ["gu-IN", /[઀-૿]/], ["pa-IN", /[਀-੿]/], ["en-IN", /[a-z]/i]];
+const scriptLang = t => SCRIPTS.find(([, r]) => r.test(t))?.[0];             // typed text: language from its script
+const MENU = [["en-IN", "Welcome to JanMitra Health. Press 1 for emergency. Press 2 for normal conversation."]];
+const MENU_AGAIN = "Sorry, I did not catch that. Press 1 for emergency. Press 2 for normal conversation.";
+const ASK_LANG = "Please tell us your language, and keep talking in it.";
+const ASK_LANG_AGAIN = "Sorry, I could not tell which language that was. Please say the name of your language, for example Kannada, Hindi or English.";
 const SOS=[["en-IN","Connecting you to a staff member right away. Please stay on the line. If a life is in danger, call 112 now."],["kn-IN","ನಿಮ್ಮನ್ನು ತಕ್ಷಣ ಸಿಬ್ಬಂದಿಗೆ ಸಂಪರ್ಕಿಸುತ್ತಿದ್ದೇವೆ. ದಯವಿಟ್ಟು ಲೈನ್‌ನಲ್ಲಿರಿ. ಜೀವಕ್ಕೆ ಅಪಾಯವಿದ್ದರೆ ಈಗಲೇ 112 ಗೆ ಕರೆ ಮಾಡಿ."],["hi-IN","हम आपको तुरंत स्टाफ से जोड़ रहे हैं। कृपया लाइन पर बने रहें। जान का खतरा हो तो अभी 112 पर कॉल करें।"]];
 function onEscalated(s) {                        // first escalation of a call: record the handoff and alert on-duty staff
   if (s.state !== "ESCALATED" || s.handoff) return;
@@ -123,23 +128,29 @@ app.post("/api/turn", wrap(async (req, res) => {
   const s = sessions[req.body.sid]; if (!s) return res.status(404).end();
   const now = Date.now(); s.last = now; s.rate = s.rate.filter(x => now - x < 60000); s.rate.push(now);   // rate limit: 15 turns/minute/call
   if (s.rate.length > 15) return res.status(429).json({ error: "Too many requests, please slow down." });
-  if (!s.lang) {                                   // first turn: the AI asks which language, user answers
-    if (String(req.body.text || "").trim() === "#") {   // emergency key: skip language/name/intent, alert staff immediately
-      s.lang = "en-IN"; flow.emergencyKey(s); onEscalated(s); db.saveCall(s);
-      return res.json({ clips: SOS.map(([lang, text]) => ({ lang, text, lazy: true })), text: SOS.map(x => x[1]).join(" "), langSet: true, heard: "# (emergency)" });
-    }
+  if (!s.lang) {                                   // before the conversation: main menu (1 emergency, 2 normal), then "tell us your language"
     const raw = String(req.body.text || "").trim();
+    const sosClips = heard => ({ clips: SOS.map(([lang, text]) => ({ lang, text, lazy: true })), text: SOS.map(x => x[1]).join(" "), langSet: true, heard });
+    const say = async (t, extra = {}) => res.json({ text: t, audio: await tts(t, "en-IN"), lang: "en-IN", ...extra });
+    const emergency = heard => { s.lang = "en-IN"; flow.emergencyKey(s); onEscalated(s); db.saveCall(s); return res.json(sosClips(heard)); };   // skip name/intent, alert staff now
+    if (!s.mode && (raw === "1" || raw === "#")) return emergency(raw + " (emergency)");
+    if (!s.mode && raw === "2") { s.mode = "normal"; return say(ASK_LANG, { langSet: true, heard: "2 (normal conversation)" }); }
     const { text: heard, lang: spoken } = req.body.audio ? await stt(req.body.audio, req.body.mime)
-      : raw.length > 1 && !pickLang(raw) ? { text: await translate(raw, "en-IN", "auto").catch(() => raw) } : { text: raw };
+      : { text: raw.length > 1 ? await translate(raw, "en-IN", "auto").catch(() => raw) : raw, lang: scriptLang(raw) };
     const sos = flow.menuEmergency(s, [heard, raw]);
     if (sos) {                                      // "I have chest pain", "emergency", "ಎದೆ ನೋವು"... in any language: straight to staff
-      const known = Object.values(NUM).includes(spoken);
+      const known = CODES.includes(spoken);
       s.lang = known ? spoken : "en-IN"; onEscalated(s); db.saveCall(s);      // staff alerted before we spend time translating
       if (known) return res.json({ ...(await reply(s, sos)), langSet: true, heard });   // reply in the language they spoke
-      return res.json({ clips: SOS.map(([lang, text]) => ({ lang, text, lazy: true })), text: SOS.map(x => x[1]).join(" "), langSet: true, heard });
+      return res.json(sosClips(heard));
     }
-    const code = pickLang(heard);
-    if (!code) { const t = "Sorry, I did not catch that. " + ASK; return res.json({ text: t, audio: await tts(t, "en-IN"), lang: "en-IN", heard }); }
+    if (!s.mode) {                                  // caller spoke at the menu instead of pressing a key
+      if (/^\W*(one|1)\W*$/i.test(heard)) return emergency(heard);
+      if (/^\W*(two|2)\W*$/i.test(heard)) { s.mode = "normal"; return say(ASK_LANG, { langSet: true, heard }); }
+      return say(MENU_AGAIN, { heard });
+    }
+    const code = pickLang(heard) || pickLang(raw) || (CODES.includes(spoken) ? spoken : null);   // named language first, else the language they spoke in
+    if (!code) return say(ASK_LANG_AGAIN, { heard });
     s.lang = code;
     const out = await reply(s, flow.greet(s, HELLO[code])); res.json({ ...out, langSet: true, heard }); warm(code); return;
   }
