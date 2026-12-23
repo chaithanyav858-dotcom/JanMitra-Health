@@ -11,10 +11,12 @@ CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TE
 CREATE TABLE IF NOT EXISTS reminders (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT);
 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, call TEXT, name TEXT, type TEXT, detail TEXT);
 `);
+// Columns added later: older databases get them on start-up (complaint in English, language spoken, new/returning patient)
+for (const c of ["complaint TEXT", "lang TEXT", "ptype TEXT"]) try { db.exec(`ALTER TABLE appointments ADD COLUMN ${c}`); } catch {}
 const J = JSON.stringify, n = v => v ?? null;
 export const saveCall = s => db.prepare("INSERT OR REPLACE INTO calls VALUES (?,?,?,?,?,?,?,?,?,?,?)")
   .run(n(s.id), n(s.phone), n(s.p?.name), n(s.lang), s.dir || "inbound", n(s.state), s.urgency || "", n(s.t0), s.last || Date.now(), J(s.transcript || []), J(s.p?.notes || []));
-export const recentCalls = k => db.prepare("SELECT id,name,lang,dir,state,urgency,started,last,phone FROM calls ORDER BY last DESC LIMIT ?").all(k).map(c => ({ ...c, phone: String(c.phone).slice(-4), live: false }));
+export const recentCalls = k => db.prepare("SELECT id,name,lang,dir,state,urgency,started,last,phone,transcript FROM calls ORDER BY last DESC LIMIT ?").all(k).map(c => ({ ...c, phone: String(c.phone).slice(-4), transcript: JSON.parse(c.transcript || "[]").slice(-30), live: false }));
 export const saveEscalation = h => db.prepare("INSERT OR REPLACE INTO escalations VALUES (?,?,?,?,?)").run(h.id, n(h.call), J(h), h.handled ? 1 : 0, h.ts);
 export const allEscalations = () => db.prepare("SELECT data FROM escalations ORDER BY ts").all().map(r => JSON.parse(r.data));
 export const logMessage = m => db.prepare("INSERT INTO messages (ts,provider,to_phone,body,status,detail) VALUES (?,?,?,?,?,?)").run(new Date().toISOString(), m.provider, m.to, m.body, m.status, m.detail || "");

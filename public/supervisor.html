@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JanMitra Health – Supervisor</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
 <style>
 :root{--bg:#f3efe6;--ink:#1d2a24;--card:#fffdf8;--line:#cfc7b4;--mute:#6b7469;--hi:#c0392b;--med:#b9770e;--ok:#1f7a4d}
 @media(prefers-color-scheme:dark){:root{--bg:#0e1512;--ink:#e8efe9;--card:#17211c;--line:#2b3a32;--mute:#8a9a8f;--hi:#e5584a;--med:#e0a030;--ok:#3fbf81}}
@@ -15,11 +17,19 @@ h2{margin:0 0 8px;font-size:16px}.wide{grid-column:1/-1}
 .esc{border:1.5px solid var(--line);border-left:6px solid var(--med);border-radius:10px;padding:8px 10px;margin-bottom:8px}.esc.HIGH{border-left-color:var(--hi)}.esc.done{opacity:.55;border-left-color:var(--ok)}
 .esc pre{white-space:pre-wrap;margin:6px 0;font:13px Georgia,serif}button{padding:7px 14px;border-radius:16px;border:0;background:var(--ok);color:#fff;font:600 14px Georgia,serif;cursor:pointer}
 .mono{font:12px ui-monospace,Menlo,monospace;color:var(--mute)}.muted{color:var(--mute)}
+#map{height:340px;border-radius:10px;border:1.5px solid var(--line)}#mapmeta{margin-top:8px}a{color:var(--ok)}
+#calls tr{cursor:pointer}#calls tr.sel{background:color-mix(in srgb,var(--ok) 14%,transparent)}
+#conv{max-height:340px;overflow:auto;display:flex;flex-direction:column;gap:6px}.msg{padding:7px 10px;border-radius:10px;max-width:85%;line-height:1.4}
+.msg.caller{align-self:flex-start;background:color-mix(in srgb,var(--med) 16%,transparent)}.msg.ai{align-self:flex-end;background:color-mix(in srgb,var(--ok) 14%,transparent)}
+.msg small{display:block;color:var(--mute);font-size:11px}
+#snd{background:none;color:var(--mute);border:1.5px solid var(--line)}
 </style></head><body>
-<header><h1>JanMitra Health – Supervisor</h1><span class="demo">Demo with synthetic data only</span><span class="mono" id="upd"></span></header>
+<header><h1>JanMitra Health – Supervisor</h1><span class="demo">Demo with synthetic data only</span><a href="doctor.html" target="_blank" rel="noopener">Doctor's list ↗</a><span class="mono" id="upd"></span><button id="snd">🔈 Click to turn on the alarm sound</button></header>
 <div class="grid">
-<section><h2>Live calls</h2><div class="list"><table><thead><tr><th>Caller</th><th>Language</th><th>State</th><th>Urgency</th><th>Status</th></tr></thead><tbody id="calls"></tbody></table></div></section>
+<section><h2>Live calls <span class="mono">click a call to see the conversation</span></h2><div class="list"><table><thead><tr><th>Caller</th><th>Language</th><th>State</th><th>Urgency</th><th>Status</th></tr></thead><tbody id="calls"></tbody></table></div></section>
 <section><h2>Escalation queue <span class="mono" id="ecount"></span></h2><div class="list" id="esc"></div></section>
+<section class="wide" id="convbox" hidden><h2>Conversation <span class="mono" id="convinfo"></span></h2><div id="conv" aria-live="polite"></div></section>
+<section class="wide" id="mapbox" hidden><h2>📍 Live location <span class="mono" id="mapinfo"></span></h2><div id="map"></div><div id="mapmeta"></div></section>
 <section class="wide"><h2>Messages sent to patients and staff (SMS)</h2><div class="list"><table><thead><tr><th>Time</th><th>To</th><th>Status</th><th>Message</th></tr></thead><tbody id="msgs"></tbody></table></div></section>
 <section class="wide"><h2>Audit log (tool calls, state changes, red flags)</h2><div class="list"><table><thead><tr><th>Time</th><th>Caller</th><th>Event</th><th>Details</th></tr></thead><tbody id="audit"></tbody></table></div></section>
 </div>
@@ -27,19 +37,55 @@ h2{margin:0 0 8px;font-size:16px}.wide{grid-column:1/-1}
 const $=i=>document.getElementById(i),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const LANG={"en-IN":"English","kn-IN":"Kannada","hi-IN":"Hindi","ta-IN":"Tamil","te-IN":"Telugu","ml-IN":"Malayalam","mr-IN":"Marathi","bn-IN":"Bengali","gu-IN":"Gujarati","pa-IN":"Punjabi"};
 const tm=t=>new Date(t).toLocaleTimeString();
-const seen=new Set();let first=true;
-function beep(){try{const c=new AudioContext(),o=c.createOscillator();o.frequency.value=880;o.connect(c.destination);o.start();setTimeout(()=>{o.stop();c.close()},500)}catch(e){}}
+// Alarm: each new HIGH emergency sounds 3 double beeps. Browsers only allow sound after a click on the page, hence the "turn on the alarm sound" button.
+const seen=new Set();let ac=null,first=true;
+$("snd").onclick=()=>{try{ac=ac||new AudioContext();ac.resume();$("snd").textContent="🔊 Alarm sound on";beep()}catch(e){}};
+function beep(){if(!ac)return;try{[0,.25].forEach(t=>{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=950;g.gain.value=.3;o.connect(g).connect(ac.destination);o.start(ac.currentTime+t);o.stop(ac.currentTime+t+.18)})}catch(e){}}
+const alarm=()=>[0,1500,3000].forEach(t=>setTimeout(beep,t));
 async function load(){
   try{const d=await (await fetch("/api/supervisor/state")).json();
   const hi=d.escalations.filter(e=>!e.handled&&e.urgency==="HIGH"),fresh=hi.filter(e=>!seen.has(e.id));fresh.forEach(e=>seen.add(e.id));
-  if(fresh.length&&!first)beep();first=false;document.title=hi.length?"🚨 "+hi.length+" HIGH – Supervisor":"JanMitra Health – Supervisor";
-  $("calls").innerHTML=d.calls.map(c=>`<tr><td>${esc(c.name)}${c.dir==="outbound"?' <span class="pill">outbound reminder</span>':""} <span class="mono">…${esc(c.phone)}</span></td><td>${esc(LANG[c.lang]||"choosing")}</td><td>${esc(c.state)}</td><td>${c.urgency?`<span class="pill ${c.urgency}">${c.urgency}</span>`:""}</td><td>${c.live?'<span class="pill live">live</span>':'<span class="muted">ended</span>'}</td></tr>`).join("")||'<tr><td colspan="5" class="muted">No calls yet</td></tr>';
+  if(fresh.length&&!first)alarm();first=false;
+  document.title=hi.length?"🚨 "+hi.length+" HIGH – Supervisor":"JanMitra Health – Supervisor";
+  drawConv(d.calls);
+  $("calls").innerHTML=d.calls.map(c=>`<tr class="${c.id===selCall?"sel":""}" onclick="pickCall('${esc(c.id)}')"><td>${esc(c.name)}${c.dir==="outbound"?' <span class="pill">outbound reminder</span>':""} <span class="mono">…${esc(c.phone)}</span></td><td>${esc(LANG[c.lang]||"choosing")}</td><td>${esc(c.state)}</td><td>${c.urgency?`<span class="pill ${c.urgency}">${c.urgency}</span>`:""}</td><td>${c.live?'<span class="pill live">live</span>':'<span class="muted">ended</span>'}</td></tr>`).join("")||'<tr><td colspan="5" class="muted">No calls yet</td></tr>';
   const open=d.escalations.filter(e=>!e.handled).length;$("ecount").textContent=open+" open";
-  $("esc").innerHTML=d.escalations.map(e=>`<div class="esc ${e.urgency} ${e.handled?"done":""}"><b>${esc(e.name)}</b> <span class="pill ${e.urgency}">${e.urgency}</span> <span class="muted">${esc(LANG[e.lang]||"")} · ${tm(e.ts)}</span><div><b>Reason:</b> ${esc(e.reason)}</div><pre>${esc(e.summary)}</pre><details><summary class="muted">Transcript</summary>${(e.transcript||[]).map(t=>`<div class="mono">${esc(t.who)}: ${esc(t.text)}</div>`).join("")}</details>${e.handled?'<span class="muted">Handled by staff at '+tm(e.handledAt)+'</span>':`<button onclick="took('${e.id}')">Staff took over</button>`}</div>`).join("")||'<div class="muted">No escalations</div>';
+  $("esc").innerHTML=d.escalations.map(e=>`<div class="esc ${e.urgency} ${e.handled?"done":""}"><b>${esc(e.name)}</b> <span class="pill ${e.urgency}">${e.urgency}</span> <span class="muted">${esc(LANG[e.lang]||"")} · ${tm(e.ts)}</span><div><b>Reason:</b> ${esc(e.reason)}</div>${locLine(e,d.now)}<pre>${esc(e.summary)}</pre><details><summary class="muted">Transcript</summary>${(e.transcript||[]).map(t=>`<div class="mono">${esc(t.who)}: ${esc(t.text)}</div>`).join("")}</details>${e.handled?'<span class="muted">Handled by staff at '+tm(e.handledAt)+'</span>':`<button onclick="took('${e.id}')">Staff took over</button>`}</div>`).join("")||'<div class="muted">No escalations</div>';
   $("msgs").innerHTML=(d.messages||[]).map(m=>`<tr><td class="mono">${tm(m.ts)}</td><td class="mono">${esc(m.to)}</td><td><span class="pill ${m.status==="failed"?"HIGH":m.status==="sent"?"live":""}">${esc(m.status)}</span>${m.detail?`<div class="mono">${esc(m.detail)}</div>`:""}</td><td>${esc(m.body)}</td></tr>`).join("")||'<tr><td colspan="4" class="muted">No messages yet</td></tr>';
   $("audit").innerHTML=d.audit.map(a=>`<tr><td class="mono">${tm(a.ts)}</td><td>${esc(a.name||a.call)}</td><td>${esc(a.type)}</td><td class="mono">${esc(JSON.stringify(a.detail))}</td></tr>`).join("");
+  drawMap(d.escalations,d.now);
   $("upd").textContent="updated "+new Date().toLocaleTimeString()}catch(e){$("upd").textContent="server not reachable"}
 }
+// Live location of emergency callers (shared from their phone, with permission)
+const ago=(ts,now)=>{const x=Math.max(0,Math.round((now-ts)/1000));return x<60?x+" s ago":Math.round(x/60)+" min ago"};
+const dir=l=>`https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lng}`;
+function locLine(e,now){let h="";
+  if(e.landmark)h+=`<div><b>Where (caller said):</b> ${esc(e.landmark)}</div>`;
+  if(e.loc)h+=`<div>📍 ±${e.loc.acc} m · updated ${ago(e.loc.ts,now)} · <a href="#" onclick="pick('${e.id}');return false">Show on map</a> · <a href="${dir(e.loc)}" target="_blank" rel="noopener">Directions</a>${e.token?` · <a href="track.html?id=${e.id}&t=${e.token}" target="_blank" rel="noopener">Staff link</a>`:""}</div>`;
+  else if(e.urgency==="HIGH"&&!e.handled)h+=`<div class="muted">📍 Waiting for the caller's location…</div>`;
+  return h}
+let map=null,dot=null,ring=null,sel=null,shown=null;
+function pick(id){sel=id;load()}
+function drawMap(list,now){
+  const open=list.filter(e=>e.loc&&!e.handled),e=open.find(x=>x.id===sel)||open[0];   // newest open emergency with a location, unless one was picked
+  $("mapbox").hidden=!e;if(!e||typeof L==="undefined")return;
+  const ll=[e.loc.lat,e.loc.lng];
+  if(!map){map=L.map("map");L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
+    ring=L.circle(ll,{radius:10,color:"#c0392b",weight:1}).addTo(map);dot=L.circleMarker(ll,{radius:9,color:"#fff",weight:3,fillColor:"#c0392b",fillOpacity:1}).addTo(map)}
+  dot.setLatLng(ll);ring.setLatLng(ll).setRadius(e.loc.acc||10);
+  if(shown!==e.id){shown=e.id;map.invalidateSize();map.setView(ll,16)}else if(!map.getBounds().contains(ll))map.panTo(ll);
+  $("mapinfo").textContent=`${e.name} · ±${e.loc.acc} m · updated ${ago(e.loc.ts,now)}`;
+  $("mapmeta").innerHTML=`${e.landmark?`<b>Where (caller said):</b> ${esc(e.landmark)} · `:""}<a href="${dir(e.loc)}" target="_blank" rel="noopener">Get directions</a>`}
+// Conversation of the selected call (or the newest live one), in English: the patient's words are shown as translated.
+let selCall=null,lastConv="";
+function pickCall(id){selCall=id;lastConv="";load()}
+function drawConv(calls){
+  const c=calls.find(x=>x.id===selCall)||calls.find(x=>x.live);
+  $("convbox").hidden=!c;if(!c)return;
+  $("convinfo").textContent=`${c.name||"Caller"} · spoke ${LANG[c.lang]||"(choosing)"} · shown in English${c.live?" · live":""}`;
+  const html=(c.transcript||[]).map(t=>`<div class="msg ${t.who==="ai"?"ai":"caller"}"><small>${t.who==="ai"?"JanMitra AI":"Patient"} · ${tm(t.ts)}</small>${esc(t.text)}</div>`).join("")||'<div class="muted">Nothing said yet.</div>';
+  if(html===lastConv)return;lastConv=html;
+  const box=$("conv"),atEnd=box.scrollHeight-box.scrollTop-box.clientHeight<40;box.innerHTML=html;if(atEnd)box.scrollTop=box.scrollHeight}
 async function took(id){await fetch("/api/supervisor/handled",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});load()}
 load();setInterval(load,2000);
 </script></body></html>

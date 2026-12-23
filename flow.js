@@ -16,6 +16,14 @@ const INTENTS = [   // order matters: "appointment" appears in many phrases, so 
   ["book", "BOOKING", /book|appointment|schedul|see (a|the) doctor|consult|meet (a|the) doctor/]];
 const DEPTS = [["General Medicine", /general|physician|medicine/], ["Cardiology", /cardio|heart/], ["Orthopedics", /ortho|bone|joint/], ["Pediatrics", /pediatric|paediatric|child|kids/],
   ["Gynecology", /gyn|women|obstetric|maternity/], ["Dermatology", /derma|skin/], ["ENT", /\bent\b|ear|nose|throat/]];
+// The caller describes the problem in their own words; we pick the department, so nobody needs to know department names.
+// Checked in order: a child's problem goes to Pediatrics even if it is a fever. Not a diagnosis: only a routing hint, and the caller can change it.
+const SYMPTOMS = [["Pediatrics", /\b(child|baby|babies|kid|kids|infant|toddler)\b/], ["Gynecology", /pregnan|period|menstru|white discharge|\bpcod|\bpcos/],
+  ["Cardiology", /heart|palpitat|blood pressure|\bbp\b|hypertension/], ["Orthopedics", /bone|joint|knee|back ?pain|backache|shoulder|neck pain|fracture|sprain|arthritis|spine|ankle|wrist|\bhip\b/],
+  ["Dermatology", /skin|rash|itch|acne|pimple|hair ?fall|dandruff|eczema|psoriasis/], ["ENT", /\bear\b|ears|hearing|nose|sinus|throat|tonsil|nosebleed/],
+  ["General Medicine", /fever|cold|cough|headache|stomach|vomit|diarr|loose motion|sugar|diabet|weak|tired|body ?pain|infection|check.?up|general/]];
+const symptomDept = low => SYMPTOMS.find(([, re]) => re.test(low))?.[0];
+const ASK_PROBLEM = "In a few words, what is the health problem? For example, fever, knee pain, or a skin rash.";
 const ADVICE = /which (medicine|tablet)|what (medicine|tablet)|dosage|\bdose\b|should i take|can i take|prescri|diagnos|is it serious|symptom|what disease|do i have|home remedy|cure/;
 const HELP = "You can book, reschedule or cancel an appointment, or ask about doctor timings, queue status, or visit preparation.";
 const YES = /\b(yes|yeah|yep|sure|ok|okay|correct|confirm|go ahead|right|please do)\b/, NO = /\b(no|nope|not|don'?t|dont|keep)\b/;
@@ -35,7 +43,7 @@ function numWords(s) {                                  // "twenty two" / "twent
   }
   return out.join(" ");
 }
-export const WARM = ["Are you a new patient, or have you visited us before?", "Welcome.", "How can I help you today?", "You can book, reschedule or cancel an appointment, or ask about doctor timings, queue status, or visit preparation.",
+export const WARM = ["Are you a new patient, or have you visited us before?", "In a few words, what is the health problem?", "For example, fever, knee pain, or a skin rash.", "Welcome.", "How can I help you today?", "You can book, reschedule or cancel an appointment, or ask about doctor timings, queue status, or visit preparation.",
   "Which department or doctor?", "We have General Medicine, Cardiology, Orthopedics, Pediatrics, Gynecology, Dermatology, ENT.", "Which date would you like to come in?", "Which time suits you?",
   "Is there anything else I can help you with?", "You will get a message with the details.", "Please arrive 15 minutes early.", "Take care.", "Goodbye.", "Which doctor would you like?"];
 export function parseDate(low, now = new Date()) {
@@ -94,17 +102,30 @@ const note = (s, who, text) => (s.transcript ||= []).push({ ts: new Date().toISO
 export function handle(s, said, raw) { note(s, "caller", said); const r = handleInner(s, said, raw); note(s, "ai", r); return r; }
 const ok = (s, say) => { s.fails = 0; return say; };
 const more = (s, say) => { s.p.notes.push(say); s.step = "more"; s.b = {}; return ok(s, say + " Is there anything else I can help you with?"); };
-function escalate(s, urgency, reason, say) { s.urgency = urgency; s.reason = reason; setState(s, "ESCALATED"); log(s, "escalation", { urgency, reason }); return say; }
+export const LANDMARK_ASK = "If you can, tell us where you are, for example a nearby landmark.";
+function escalate(s, urgency, reason, say) {
+  s.urgency = urgency; s.reason = reason; setState(s, "ESCALATED"); log(s, "escalation", { urgency, reason });
+  if (urgency === "HIGH") { s.step = "landmark"; say += " " + LANDMARK_ASK; }   // emergency: help staff find the caller, even if location sharing is off
+  return say;
+}
 const SOS_WORDS = /emergenc|ambulance|\burgent|help me|save me|\bdying\b|accident|आपात|इमरजेंसी|एम्बुलेंस|एंबुलेंस|बचाओ|मदद करो|ತುರ್ತು|ಎಮರ್ಜೆನ್ಸಿ|ಆಂಬ್ಯುಲೆನ್ಸ್|ಕಾಪಾಡಿ|ಸಹಾಯ ಮಾಡಿ|bachao|madad karo|turtu|kapadi/i;
+// Mid-call, words that only mean "emergency" ("help me" and "urgent" are left out: "can you help me book?" must not alarm staff)
+const SOS_NOW = /emergenc|ambulance|save me|\bdying\b|आपात|इमरजेंसी|एम्बुलेंस|एंबुलेंस|बचाओ|ತುರ್ತು|ಎಮರ್ಜೆನ್ಸಿ|ಆಂಬ್ಯುಲೆನ್ಸ್|ಕಾಪಾಡಿ|bachao|turtu|kapadi/i;
+const NO_ANSWER_MSG = "We could not hear you, so we are connecting you to a staff member. Please stay on the line. If a life is in danger, call 112 now.";
 export function menuEmergency(s, texts) {      // at the language menu: caller said something urgent instead of picking a language (any language)
   const low = texts.filter(Boolean).map(x => x.toLowerCase());
   const rf = safetyCheck(low);
-  if (rf && rf.urgency === "HIGH") { note(s, "caller", low[0] || ""); log(s, "red_flag", rf); return escalate(s, "HIGH", `${rf.label} (said at main menu): "${rf.matched}"`, rf.suicide ? SUICIDE_MSG : EMERGENCY_MSG); }
+  if (rf) { note(s, "caller", low[0] || ""); log(s, "red_flag", rf); return escalate(s, rf.urgency, `${rf.label} (said at main menu): "${rf.matched}"`, rf.suicide ? SUICIDE_MSG : EMERGENCY_MSG); }
   const kw = low.map(x => x.match(SOS_WORDS)).find(Boolean);
   if (kw) { note(s, "caller", low[0] || ""); return escalate(s, "HIGH", `Caller asked for emergency help at the main menu: "${kw[0]}"`, EMERGENCY_MSG); }
   return null;
 }
-export function emergencyKey(s) { note(s, "caller", "[pressed 1 for emergency]"); return escalate(s, "HIGH", "Caller pressed 1 (emergency) at the main menu, before giving any details", EMERGENCY_MSG); }   // skips language, name and intent
+export function emergencyKey(s, key = "1") {   // emergency key or button, at any moment of the call: skips language, name and intent
+  const how = key === "button" ? "pressed the Emergency button" : `pressed ${key} (emergency)`;
+  note(s, "caller", `[${how}]`);
+  return escalate(s, "HIGH", `Caller ${how} ${s.lang ? "during the call" : "at the main menu, before giving any details"}`, EMERGENCY_MSG);
+}
+export function noResponse(s, urgency, reason) { note(s, "caller", "[no answer]"); return escalate(s, urgency, reason, NO_ANSWER_MSG); }   // silence is never ignored
 export function fail(s, say) {                 // 2 misunderstandings in a row: offer staff (the caller decides)
   s.lastAsk = say;
   if (++s.fails >= 2) { s.prevStep = s.step; s.step = "offerStaff"; return "I am sorry, I am having trouble understanding. Would you like me to connect you to a staff member? Please say yes or no."; }
@@ -120,7 +141,8 @@ function startIntent(s, key, low) {
   s.p.intent = key; setState(s, STATE_OF[key]); s.b = {};
   if (key === "queue") return queue(s);
   if (key === "cancel" || key === "reschedule") return pickAppt(s, key);
-  s.step = key === "book" ? "dept" : key === "timings" ? "infoDept" : "prepDept";
+  if (key === "book") { s.b.trigger = low; s.step = "problem"; return ASK_PROBLEM; }   // the problem first: it picks the department and goes to the doctor in English
+  s.step = key === "timings" ? "infoDept" : "prepDept";
   return step(s, low);
 }
 function queue(s) {
@@ -152,6 +174,15 @@ function offer(s) {
 function step(s, low) {
   const b = s.b;
   switch (s.step) {
+    case "problem": {                             // what is wrong, in the caller's words (already in English)
+      const said = (b.problemText || low).trim();
+      b.problem = /^(i )?(don'?t|do not) know|^no idea|^nothing\b/.test(low) ? "" : said.charAt(0).toUpperCase() + said.slice(1);
+      s.p.problem = b.problem; log(s, "complaint", { said: b.problem });
+      const text = (b.trigger || "") + " " + low, d = docOf(text), named = d?.dept || deptOf(text), dept = named || symptomDept(low);
+      if (!dept) { s.step = "dept"; return ok(s, (b.problem ? "Thank you, I have noted that for the doctor. " : "") + askDept()); }
+      s.step = "dept"; const next = step(s, (d ? d.name : dept).toLowerCase());
+      return named ? next : `For that, the right department is ${dept}. ${next}`;
+    }
     case "infoDept": case "prepDept": case "dept": {
       const d = docOf(low), dept = d?.dept || deptOf(low);
       if (!dept) return fail(s, askDept());
@@ -184,11 +215,11 @@ function step(s, low) {
         s.p.requests.push(`Rescheduled to ${apptText(r.appt)} (ID ${r.appt.id})`); schedule(s, r.appt);
         return more(s, `Done. Your appointment ${r.appt.id} is now with ${apptText(r.appt)}.`);
       }
-      s.step = "confirm"; return ok(s, `Shall I confirm ${b.doctor.name} on ${H.fmtDate(b.date)} at ${H.fmtTime(t)} for ${s.p.name}?`);
+      s.step = "confirm"; return ok(s, `Shall I confirm ${b.doctor.name} on ${H.fmtDate(b.date)} at ${H.fmtTime(t)} for ${s.p.name}? Please say yes or no.`);
     }
     case "confirm": {
       if (YES.test(low)) {
-        const r = tool(s, "book_appointment", { name: s.p.name, phone: s.phone, doctorId: b.doctor.id, date: b.date, time: b.time });
+        const r = tool(s, "book_appointment", { name: s.p.name, phone: s.phone, doctorId: b.doctor.id, date: b.date, time: b.time, complaint: b.problem, lang: s.lang, ptype: s.p.patientType });
         if (!r.ok) { s.step = "date"; return r.reason + " Which date would you like?"; }
         s.p.requests.push(`Booked ${apptText(r.appt)} (ID ${r.appt.id})`); schedule(s, r.appt);
         return more(s, `Your appointment is confirmed with ${apptText(r.appt)}. Your appointment ID is ${r.appt.id}. You will get a message with the details. Please arrive 15 minutes early.`);
@@ -218,9 +249,14 @@ function step(s, low) {
 
 function handleInner(s, said, raw) {
   const t = said.trim(), low = t.toLowerCase();
-  if (s.state === "ESCALATED") return "A staff member will be with you shortly. Please stay on the line.";
+  if (s.state === "ESCALATED") {
+    if (s.step === "landmark" && t) { s.landmark = t; s.step = "waiting"; log(s, "landmark", { said: t }); return "Thank you, I have told the staff where you are. A staff member will be with you shortly. Please stay on the line."; }
+    return "A staff member will be with you shortly. Please stay on the line.";
+  }
   const rf = safetyCheck([low, (raw || "").toLowerCase()]);            // safety first: before ANY other logic
   if (rf) { log(s, "red_flag", rf); return escalate(s, rf.urgency, `${rf.label}: "${rf.matched}"`, rf.suicide ? SUICIDE_MSG : EMERGENCY_MSG); }
+  const kw = [low, (raw || "").toLowerCase()].map(x => x.match(SOS_NOW)).find(Boolean);   // "emergency", "ambulance", "bachao"... at ANY step of the call
+  if (kw) return escalate(s, "HIGH", `Caller asked for emergency help during the call: "${kw[0]}"`, EMERGENCY_MSG);
   if (/don'?t understand|do not understand|didn'?t understand|samajh nahi|what do you mean|say (that )?again|repeat that/.test(low) && ++s.confused >= 3)
     return escalate(s, "MEDIUM", "Repeated confusion / 'I don't understand' loop", "I am sorry for the confusion. Let me connect you to a staff member who can help you. Please stay on the line.");
 
@@ -241,6 +277,7 @@ function handleInner(s, said, raw) {
     if (!k) { if (++s.ptypeTries < 2) return "Please say new patient, or returning patient."; k = "new"; note = "That is fine, I will note you as a new patient. "; }
     s.p.patientType = k; setState(s, "INTENT"); s.step = "intent"; return ok(s, note + "Welcome. How can I help you today? " + HELP);
   }
+  if (s.step === "problem") { s.b.problemText = t; return step(s, low); }   // describing symptoms here is expected, not a request for medical advice
   if (/\b(bye|goodbye|good bye)\b/.test(low)) return end(s);
   if (ADVICE.test(low)) return ok(s, "I am an AI assistant, so I cannot give medical advice or suggest medicines. I can book you an appointment with a doctor, or connect you to a staff member. What would you like?");
   if (/never ?mind|start over|go back|forget it/.test(low)) { s.step = "intent"; s.b = {}; setState(s, "INTENT"); return ok(s, "No problem. " + HELP); }

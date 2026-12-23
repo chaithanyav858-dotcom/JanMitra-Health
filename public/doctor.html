@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JanMitra Health – Doctor's list</title>
+<style>
+:root{--bg:#f3efe6;--ink:#1d2a24;--card:#fffdf8;--line:#cfc7b4;--mute:#4f574d;--ok:#1f7a4d;--accent:#8a5a14}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1512;--ink:#e8efe9;--card:#17211c;--line:#2b3a32;--mute:#a9b8ad;--ok:#3fbf81;--accent:#e0a030}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px Georgia,serif}
+main{max-width:880px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:14px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}h1{margin:0;font-size:24px}.muted{color:var(--mute)}
+select{padding:10px 12px;font:16px Georgia,serif;border:1.5px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);max-width:100%}
+h2{margin:6px 0 0;font-size:17px;color:var(--mute)}
+.appt{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:12px 14px;display:grid;grid-template-columns:92px 1fr;gap:4px 14px}
+.time{font-weight:700;font-size:19px}.who{font-weight:700;font-size:18px}
+.complaint{grid-column:2;font-size:19px;line-height:1.4}.complaint b{color:var(--accent);font-size:14px;letter-spacing:.04em;text-transform:uppercase;display:block}
+.meta{grid-column:2;font-size:14px;color:var(--mute)}.pill{display:inline-block;padding:1px 8px;margin-left:6px;border-radius:10px;border:1.5px solid var(--mute);font-size:13px;font-weight:400;vertical-align:2px}
+.pill.new{border-color:var(--accent);color:var(--accent)}.pill.ok{border-color:var(--ok);color:var(--ok)}
+@media(max-width:520px){.appt{grid-template-columns:1fr}.complaint,.meta{grid-column:1}}
+</style></head><body>
+<main>
+<header><div><h1>Doctor's list</h1><div class="muted">Upcoming appointments · complaint in English, whatever language the patient spoke · demo with synthetic data</div></div>
+<select id="doc" aria-label="Show appointments for"><option value="">All doctors</option></select></header>
+<div id="list" aria-live="polite">Loading…</div>
+<div class="muted" id="upd"></div>
+</main>
+<script>
+const $=i=>document.getElementById(i),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const LANG={"en-IN":"English","kn-IN":"Kannada","hi-IN":"Hindi","ta-IN":"Tamil","te-IN":"Telugu","ml-IN":"Malayalam","mr-IN":"Marathi","bn-IN":"Bengali","gu-IN":"Gujarati","pa-IN":"Punjabi"};
+let all=[];
+function render(){
+  const pick=$("doc").value,list=all.filter(a=>!pick||a.doctor===pick);
+  if(!list.length){$("list").innerHTML='<div class="muted">No upcoming appointments.</div>';return}
+  let day="",h="";
+  for(const a of list){
+    if(a.date!==day){day=a.date;h+=`<h2>${esc(a.dateText)}</h2>`}
+    h+=`<div class="appt"><div class="time">${esc(a.time)}</div>
+      <div class="who">${esc(a.name)}${a.ptype?`<span class="pill ${a.ptype==="new"?"new":""}">${a.ptype==="new"?"New patient":"Returning"}</span>`:""}${a.confirmed?'<span class="pill ok">Confirmed</span>':""}</div>
+      <div class="complaint"><b>Complaint</b>${a.complaint?esc(a.complaint):'<span class="muted">Not stated</span>'}</div>
+      <div class="meta">${esc(a.doctor)} · ${esc(a.dept)}${a.lang?` · Patient spoke ${esc(LANG[a.lang]||a.lang)}`:""} · ID ${esc(a.id)}</div></div>`}
+  $("list").innerHTML=h}
+async function load(){
+  try{all=(await (await fetch("/api/doctor/appointments")).json()).appointments;
+    const docs=[...new Set(all.map(a=>a.doctor))].sort(),sel=$("doc"),cur=sel.value;
+    sel.innerHTML='<option value="">All doctors</option>'+docs.map(d=>`<option${d===cur?" selected":""}>${esc(d)}</option>`).join("");
+    render();$("upd").textContent="Updated "+new Date().toLocaleTimeString()}
+  catch(e){$("upd").textContent="Server not reachable"}}
+$("doc").onchange=render;load();setInterval(load,5000);
+</script></body></html>

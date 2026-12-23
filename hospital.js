@@ -22,7 +22,7 @@ const docTimings = d => `${d.name} sees patients on ${list(d.days.map(x => DAYS[
 const nextId = () => "A" + ((db.prepare("SELECT MAX(CAST(SUBSTR(id,2) AS INTEGER)) m FROM appointments").get().m || 1000) + 1);
 
 // seed a few synthetic bookings (first run only) so some slots are already taken
-if (!db.prepare("SELECT COUNT(*) c FROM appointments").get().c) { const t = new Date(); t.setDate(t.getDate() + 1); for (const [d, m] of [["d1", 600], ["d1", 630], ["d3", 660]]) db.prepare("INSERT INTO appointments VALUES (?,?,?,?,?,?,?,0)").run(nextId(), "+910000000000", "Demo Patient", d, dkey(t), m, "booked"); }
+if (!db.prepare("SELECT COUNT(*) c FROM appointments").get().c) { const t = new Date(); t.setDate(t.getDate() + 1); for (const [d, m] of [["d1", 600], ["d1", 630], ["d3", 660]]) db.prepare("INSERT INTO appointments (id,phone,name,doctorId,date,time,status,confirmed,complaint,lang,ptype) VALUES (?,?,?,?,?,?,?,0,?,?,?)").run(nextId(), "+910000000000", "Demo Patient", d, dkey(t), m, "booked", "Routine check-up", "en-IN", "returning"); }
 
 export const get_appointment = ({ id }) => db.prepare("SELECT * FROM appointments WHERE id=?").get(id);
 export const confirm_appointment = ({ id }) => { db.prepare("UPDATE appointments SET confirmed=1 WHERE id=?").run(id); return { ok: true }; };
@@ -35,11 +35,11 @@ export const get_available_slots = ({ doctorId, date }) => {
   const slots = []; for (let m = d.start * 60; m < d.end * 60; m += 30) if (!taken.includes(m) && !(isToday && m <= now.getHours() * 60 + now.getMinutes() + 30)) slots.push(m);
   return { ok: slots.length > 0, slots, reason: slots.length ? "" : `${d.name} has no free slots on ${fmtDate(date)}.` };
 };
-export const book_appointment = ({ name, phone, doctorId, date, time }) => {
+export const book_appointment = ({ name, phone, doctorId, date, time, complaint, lang, ptype }) => {
   const s = get_available_slots({ doctorId, date });
   if (!s.ok || !s.slots.includes(time)) return { ok: false, reason: "That slot was just taken." };
   db.prepare("INSERT OR IGNORE INTO patients (name,phone,created) VALUES (?,?,?)").run(name, phone, new Date().toISOString());
-  const id = nextId(); db.prepare("INSERT INTO appointments VALUES (?,?,?,?,?,?,?,0)").run(id, phone, name, doctorId, date, time, "booked");
+  const id = nextId(); db.prepare("INSERT INTO appointments (id,phone,name,doctorId,date,time,status,confirmed,complaint,lang,ptype) VALUES (?,?,?,?,?,?,?,0,?,?,?)").run(id, phone, name, doctorId, date, time, "booked", complaint || null, lang || null, ptype || null);
   return { ok: true, appt: get_appointment({ id }) };
 };
 export const find_appointments = ({ phone }) => ({ ok: true, appts: db.prepare("SELECT * FROM appointments WHERE phone=? AND status='booked' AND date>=? ORDER BY date,time").all(phone, dkey(new Date())).map(a => ({ ...a })) });
@@ -60,3 +60,5 @@ const PREP = { default: "Please arrive 15 minutes early, and carry a photo ID, y
   Pediatrics: "Please bring the child's vaccination card and previous reports, and arrive 15 minutes early.", Gynecology: "Please bring your previous reports and scans, and arrive 15 minutes early." };
 export const get_visit_instructions = ({ dept }) => ({ ok: true, text: PREP[dept] || PREP.default });
 export const doctor_timings = d => docTimings(d);
+export const upcoming_appointments = () => db.prepare("SELECT * FROM appointments WHERE status='booked' AND date>=? ORDER BY date,time").all(dkey(new Date()))   // doctor's page
+  .map(a => { const d = doc(a.doctorId); return { id: a.id, name: a.name, date: a.date, dateText: fmtDate(a.date), time: fmtTime(a.time), doctor: d?.name, dept: d?.dept, complaint: a.complaint || "", lang: a.lang || "", ptype: a.ptype || "", confirmed: !!a.confirmed }; });

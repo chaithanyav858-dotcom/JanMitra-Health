@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test": "node test-safety.js"
+    "test": "node test-safety.js && node test-flow.js"
   },
   "dependencies": {
     "dotenv": "^16.4.5",

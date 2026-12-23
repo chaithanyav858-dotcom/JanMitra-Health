@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JanMitra Health – Emergency location</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<style>
+:root{--bg:#f3efe6;--ink:#1d2a24;--card:#fffdf8;--line:#cfc7b4;--mute:#6b7469;--hi:#c0392b;--med:#b9770e;--ok:#1f7a4d}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1512;--ink:#e8efe9;--card:#17211c;--line:#2b3a32;--mute:#8a9a8f;--hi:#e5584a;--med:#e0a030;--ok:#3fbf81}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px Georgia,serif}
+main{max-width:640px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+h1{margin:0;font-size:21px}.muted{color:var(--mute)}.pill{padding:1px 8px;border-radius:10px;border:1.5px solid var(--hi);color:var(--hi);font-size:13px}
+.card{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:12px;line-height:1.5}
+#map{height:55vh;min-height:280px;border-radius:14px;border:1.5px solid var(--line)}
+#go{display:block;text-align:center;padding:16px;border-radius:30px;background:var(--ok);color:#fff;font:700 18px Georgia,serif;text-decoration:none}
+#go[hidden]{display:none}.done{border-color:var(--ok);color:var(--ok)}
+</style></head><body>
+<main>
+<div><h1>🚨 Emergency location</h1><div class="muted">JanMitra Health · demo with synthetic data only</div></div>
+<div class="card" id="info">Loading…</div>
+<div id="map"></div>
+<a id="go" href="#" target="_blank" rel="noopener" hidden>Get directions</a>
+<div class="muted" id="upd"></div>
+</main>
+<script>
+// Staff tracking page: opened from the secret link in the alert SMS. Refreshes every 3 seconds.
+const $=i=>document.getElementById(i),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const q=new URLSearchParams(location.search),url=`/api/track/${encodeURIComponent(q.get("id")||"")}?t=${encodeURIComponent(q.get("t")||"")}`;
+const ago=(ts,now)=>{const x=Math.max(0,Math.round((now-ts)/1000));return x<60?x+" seconds ago":Math.round(x/60)+" min ago"};
+let map=null,dot=null,ring=null,centred=false;
+async function load(){
+  try{
+    const r=await fetch(url),d=await r.json();
+    if(!r.ok){$("info").textContent=d.error||"This tracking link is not valid.";$("map").hidden=true;return}
+    $("info").innerHTML=`<b>${esc(d.name)}</b> <span class="pill">${esc(d.urgency)}</span>${d.handled?' <span class="pill done">handled by staff</span>':""}
+      <div><b>Reason:</b> ${esc(d.reason)}</div>
+      ${d.landmark?`<div><b>Where (caller said):</b> ${esc(d.landmark)}</div>`:""}
+      <div>${d.loc?`📍 Accurate to about ${d.loc.acc} m · updated ${ago(d.loc.ts,d.now)}`:`<span class="muted">📍 Waiting for the caller to share their location…</span>`}</div>`;
+    if(d.loc&&typeof L!=="undefined"){
+      const ll=[d.loc.lat,d.loc.lng];
+      if(!map){map=L.map("map");L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
+        ring=L.circle(ll,{radius:10,color:"#c0392b",weight:1}).addTo(map);dot=L.circleMarker(ll,{radius:10,color:"#fff",weight:3,fillColor:"#c0392b",fillOpacity:1}).addTo(map)}
+      dot.setLatLng(ll);ring.setLatLng(ll).setRadius(d.loc.acc||10);
+      if(!centred){centred=true;map.setView(ll,16)}else if(!map.getBounds().contains(ll))map.panTo(ll);
+      $("go").href=`https://www.google.com/maps/dir/?api=1&destination=${d.loc.lat},${d.loc.lng}`;$("go").hidden=false}
+    $("upd").textContent="Page refreshed "+new Date().toLocaleTimeString();
+  }catch(e){$("upd").textContent="Cannot reach the server. Retrying…"}
+}
+load();setInterval(load,3000);
+</script></body></html>

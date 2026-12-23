@@ -2,9 +2,11 @@ import "dotenv/config";
 import dns from "node:dns";
 dns.setDefaultResultOrder("ipv4first");   // avoids connect timeouts on networks with broken IPv6
 import express from "express";
+import { randomBytes } from "node:crypto";
 import cron from "node-cron";
 import * as flow from "./flow.js";
 import * as db from "./db.js";
+import { upcoming_appointments } from "./hospital.js";
  
 const KEY = process.env.SARVAM_API_KEY, API = "https://api.sarvam.ai";
 const app = express();
@@ -56,9 +58,18 @@ async function stt(b64, mime) {             // speech in any Indian language -> 
 async function notifyStaff(h, s) {           // SMS the on-duty staff the moment a call is escalated (STAFF_PHONE in .env, comma-separated)
   const to = (process.env.STAFF_PHONE || "").split(",").map(x => x.trim()).filter(Boolean);
   if (!to.length) return console.log("STAFF_PHONE not set: staff will only see this escalation on the supervisor page.");
-  const msg = `JanMitra Health ALERT (${h.urgency}): ${h.name} needs staff. Reason: ${String(h.reason).slice(0, 80)}. Call back: ${s.phone}. See the supervisor page.`;
+  const msg = `JanMitra Health ALERT (${h.urgency}): ${h.name} needs staff. Reason: ${String(h.reason).slice(0, 80)}. Call back: ${s.phone}.${h.urgency === "HIGH" ? " Live location: " + trackLink(h, s) : " See the supervisor page."}`;
   for (const t of to) await sendSMS(normPhone(t), msg);
   flow.logGlobal("staff_alerted", { handoff: h.id, urgency: h.urgency });
+}
+// Live location: each emergency gets a secret tracking link. Set PUBLIC_URL in .env (e.g. your ngrok https address) so the link opens on staff phones.
+const trackLink = (h, s) => `${(process.env.PUBLIC_URL || s?.base || "http://localhost:" + (process.env.PORT || 3000)).replace(/\/$/, "")}/track.html?id=${h.id}&t=${h.token}`;
+const SHARE_MS = 30 * 60000;                     // location sharing stops 30 minutes after the emergency, or when staff mark it handled
+async function sendLandmark(s) {                 // the caller told us where they are: pass it to staff at once
+  const h = s.handoff; if (!h || !s.landmark || h.landmark === s.landmark) return;
+  h.landmark = s.landmark; db.saveEscalation(h);
+  const to = (process.env.STAFF_PHONE || "").split(",").map(x => x.trim()).filter(Boolean);
+  for (const t of to) await sendSMS(normPhone(t), `JanMitra Health: ${h.name} says they are at: "${String(s.landmark).slice(0, 120)}". Live location: ${trackLink(h, s)}`);
 }
 const smsText = (t, lang) => process.env.SMS_ENGLISH_ONLY === "1" ? Promise.resolve(t) : translate(t, lang).catch(() => t);   // SMS in the caller's language (set SMS_ENGLISH_ONLY=1 if your gateway garbles regional text)
 async function sendSMS(to, body) {            // SMS_PROVIDER: console | twilio | whatsapp | android | fast2sms. Every attempt is saved in the database (messages table).
@@ -110,34 +121,67 @@ const MENU = [["en-IN", "Welcome to JanMitra Health. Press 1 for emergency. Pres
 const MENU_AGAIN = "Sorry, I did not catch that. Press 1 for emergency. Press 2 for normal conversation.";
 const ASK_LANG = "Please tell us your language, and keep talking in it.";
 const ASK_LANG_AGAIN = "Sorry, I could not tell which language that was. Please say the name of your language, for example Kannada, Hindi or English.";
-const SOS=[["en-IN","Connecting you to a staff member right away. Please stay on the line. If a life is in danger, call 112 now."],["kn-IN","ನಿಮ್ಮನ್ನು ತಕ್ಷಣ ಸಿಬ್ಬಂದಿಗೆ ಸಂಪರ್ಕಿಸುತ್ತಿದ್ದೇವೆ. ದಯವಿಟ್ಟು ಲೈನ್‌ನಲ್ಲಿರಿ. ಜೀವಕ್ಕೆ ಅಪಾಯವಿದ್ದರೆ ಈಗಲೇ 112 ಗೆ ಕರೆ ಮಾಡಿ."],["hi-IN","हम आपको तुरंत स्टाफ से जोड़ रहे हैं। कृपया लाइन पर बने रहें। जान का खतरा हो तो अभी 112 पर कॉल करें।"]];
+const SOS=[["en-IN","Connecting you to a staff member right away. Please stay on the line. If a life is in danger, call 112 now. " + flow.LANDMARK_ASK],["kn-IN","ನಿಮ್ಮನ್ನು ತಕ್ಷಣ ಸಿಬ್ಬಂದಿಗೆ ಸಂಪರ್ಕಿಸುತ್ತಿದ್ದೇವೆ. ದಯವಿಟ್ಟು ಲೈನ್‌ನಲ್ಲಿರಿ. ಜೀವಕ್ಕೆ ಅಪಾಯವಿದ್ದರೆ ಈಗಲೇ 112 ಗೆ ಕರೆ ಮಾಡಿ. ಸಾಧ್ಯವಾದರೆ, ನೀವು ಎಲ್ಲಿದ್ದೀರಿ ಎಂದು ಹತ್ತಿರದ ಗುರುತಿನ ಸ್ಥಳದೊಂದಿಗೆ ಹೇಳಿ."],["hi-IN","हम आपको तुरंत स्टाफ से जोड़ रहे हैं। कृपया लाइन पर बने रहें। जान का खतरा हो तो अभी 112 पर कॉल करें। हो सके तो बताइए आप कहाँ हैं, जैसे पास की कोई पहचान की जगह।"]];
+const sosClips = heard => ({ clips: SOS.map(([lang, text]) => ({ lang, text, lazy: true })), text: SOS.map(x => x[1]).join(" "), langSet: true, heard });   // language unknown: say it in 3
+async function sosNow(s, key) {                   // # or the Emergency button, at ANY moment of the call
+  const heard = (key === "button" ? "Emergency button" : key) + " (emergency)";
+  if (s.state === "ESCALATED") return { ...(await reply(s, "A staff member will be with you shortly. Please stay on the line.")), heard };
+  const known = !!s.lang, say = flow.emergencyKey(s, key); s.mode ||= "emergency"; onEscalated(s); db.saveCall(s);   // staff alerted first
+  if (known) return { ...(await reply(s, say)), langSet: true, heard };   // already talking in a language: answer in it
+  s.lang = "en-IN"; return sosClips(heard);
+}
+// "Repeat": elderly callers often miss a sentence. Saying "repeat", "what?", "say again", "ಮತ್ತೆ ಹೇಳಿ", "phir se", or pressing 0
+// replays the last thing the AI said. It never counts as a misunderstanding.
+const REPEAT_EN = /^\W*(please\W+)?((can|could) you\W+)?(repeat( that| it| again)?|say (it |that )?again|come again|once more|one more time|again|pardon( me)?|what|sorry|i (did not|didn'?t) (hear|get|understand)( you| that| it)?)\W*(please)?\W*$/i;
+const REPEAT_IN = /^\W*(ಮತ್ತೆ ಹೇಳಿ|ಮತ್ತೊಮ್ಮೆ( ಹೇಳಿ)?|ಇನ್ನೊಮ್ಮೆ( ಹೇಳಿ)?|फिर से( बोलिए| बोलो| कहिए)?|दोबारा( बोलिए| बोलो)?|(phir se|dobara)( boliye| bolo)?)\W*$/i;
+const isRepeat = (...t) => t.some(x => x && (REPEAT_EN.test(x) || REPEAT_IN.test(x)));
 function onEscalated(s) {                        // first escalation of a call: record the handoff and alert on-duty staff
   if (s.state !== "ESCALATED" || s.handoff) return;
-  s.handoff = flow.handoff(s); handoffs.push(s.handoff); db.saveEscalation(s.handoff); console.log("HANDOFF", s.handoff);
+  s.handoff = { ...flow.handoff(s), token: randomBytes(12).toString("hex") }; handoffs.push(s.handoff); db.saveEscalation(s.handoff); console.log("HANDOFF", s.handoff);
   notifyStaff(s.handoff, s).catch(e => console.error("staff alert failed:", e.message));
 }
 
 app.post("/api/start", wrap(async (req, res) => {
   const sid = Math.random().toString(36).slice(2);
   (sessions[sid] = flow.newSession(normPhone(req.body.phone))).id = sid;
-  res.json({ sid, clips: MENU.map(([lang, text]) => ({ lang, text, lazy: true })) });
+  const out = { clips: MENU.map(([lang, text]) => ({ lang, text, lazy: true })), text: MENU.map(x => x[1]).join(" ") };
+  sessions[sid].lastOut = out; res.json({ sid, ...out });
 }));
  
 app.post("/api/tts", wrap(async (req, res) => res.json({ audio: await tts(req.body.text, req.body.lang) })));
 app.post("/api/turn", wrap(async (req, res) => {
   const s = sessions[req.body.sid]; if (!s) return res.status(404).end();
+  s.base = `${req.headers["x-forwarded-proto"] || req.protocol}://${req.headers.host}`;   // for the tracking link when PUBLIC_URL is not set
+  const send = res.json.bind(res);
+  res.json = o => {
+    if (o && !o.error && !o.repeat && (o.clips || o.text)) s.lastOut = o;          // remembered for "repeat"
+    return send(o && !o.error && s.handoff && s.urgency === "HIGH" && !s.handoff.handled ? { ...o, share: { id: s.handoff.id, t: s.handoff.token } } : o);
+  };
+  const again = heard => res.json({ ...s.lastOut, heard, repeat: true });
+  const typed = String(req.body.text || "").trim();
+  if (s.lastOut && (typed === "0" || isRepeat(typed))) return again(typed === "0" ? "0 (repeat)" : typed);
+  if (req.body.text === "#" || req.body.sos) { s.last = Date.now(); return res.json(await sosNow(s, req.body.sos ? "button" : "#")); }   // before the rate limit: an emergency is never refused
+  if (req.body.silent && s.state === "ESCALATED") { s.last = Date.now(); return res.json({ wait: true }); }   // staff are coming: keep listening quietly
   const now = Date.now(); s.last = now; s.rate = s.rate.filter(x => now - x < 60000); s.rate.push(now);   // rate limit: 15 turns/minute/call
   if (s.rate.length > 15) return res.status(429).json({ error: "Too many requests, please slow down." });
   if (!s.lang) {                                   // before the conversation: main menu (1 emergency, 2 normal), then "tell us your language"
     const raw = String(req.body.text || "").trim();
-    const sosClips = heard => ({ clips: SOS.map(([lang, text]) => ({ lang, text, lazy: true })), text: SOS.map(x => x[1]).join(" "), langSet: true, heard });
     const say = async (t, extra = {}) => res.json({ text: t, audio: await tts(t, "en-IN"), lang: "en-IN", ...extra });
     const emergency = heard => { s.lang = "en-IN"; flow.emergencyKey(s); onEscalated(s); db.saveCall(s); return res.json(sosClips(heard)); };   // skip name/intent, alert staff now
-    if (!s.mode && (raw === "1" || raw === "#")) return emergency(raw + " (emergency)");
+    const miss = (again, heard) => {               // silence or an unclear answer: twice in a row and staff take over, the menu never loops forever
+      if (++s.miss < 2) return say(again, { heard });
+      if (s.mode) flow.noResponse(s, "MEDIUM", "Could not understand the caller's language after 2 tries");
+      else flow.noResponse(s, "HIGH", "No clear answer at the main menu (silent or unclear twice): the caller may be unable to speak");
+      s.lang = "en-IN"; onEscalated(s); db.saveCall(s); return res.json(sosClips(heard));
+    };
+    s.miss ||= 0;
+    if (req.body.silent) return miss(s.mode ? ASK_LANG : MENU_AGAIN, "(silence)");
+    if (!s.mode && raw === "1") return emergency("1 (emergency)");
     if (!s.mode && raw === "2") { s.mode = "normal"; return say(ASK_LANG, { langSet: true, heard: "2 (normal conversation)" }); }
     const { text: heard, lang: spoken } = req.body.audio ? await stt(req.body.audio, req.body.mime)
       : { text: raw.length > 1 ? await translate(raw, "en-IN", "auto").catch(() => raw) : raw, lang: scriptLang(raw) };
     const sos = flow.menuEmergency(s, [heard, raw]);
+    if (!sos && isRepeat(heard)) return again(heard);
     if (sos) {                                      // "I have chest pain", "emergency", "ಎದೆ ನೋವು"... in any language: straight to staff
       const known = CODES.includes(spoken);
       s.lang = known ? spoken : "en-IN"; onEscalated(s); db.saveCall(s);      // staff alerted before we spend time translating
@@ -147,17 +191,21 @@ app.post("/api/turn", wrap(async (req, res) => {
     if (!s.mode) {                                  // caller spoke at the menu instead of pressing a key
       if (/^\W*(one|1)\W*$/i.test(heard)) return emergency(heard);
       if (/^\W*(two|2)\W*$/i.test(heard)) { s.mode = "normal"; return say(ASK_LANG, { langSet: true, heard }); }
-      return say(MENU_AGAIN, { heard });
+      return miss(MENU_AGAIN, heard);
     }
     const code = pickLang(heard) || pickLang(raw) || (CODES.includes(spoken) ? spoken : null);   // named language first, else the language they spoke in
-    if (!code) return say(ASK_LANG_AGAIN, { heard });
+    if (!code) return miss(ASK_LANG_AGAIN, heard);
     s.lang = code;
     const out = await reply(s, flow.greet(s, HELLO[code])); res.json({ ...out, langSet: true, heard }); warm(code); return;
   }
   const t0 = Date.now();
-  const said = req.body.audio ? await sttToEnglish(req.body.audio, req.body.mime) : await translate(req.body.text || "", "en-IN", s.lang);
-  const en = said.trim() ? flow.handle(s, said, req.body.text) : flow.fail(s, "Sorry, I could not hear you clearly. Please say it again, or type your answer.");
-  onEscalated(s);
+  const said = req.body.silent ? "" : req.body.audio ? await sttToEnglish(req.body.audio, req.body.mime) : await translate(req.body.text || "", "en-IN", s.lang);
+  if (said.trim() && isRepeat(said)) return again(said);
+  s.quiet = said.trim() ? 0 : (s.quiet || 0) + 1;   // 3 silences in a row mid-call: the caller may have collapsed, so staff are alerted
+  const en = said.trim() ? flow.handle(s, said, req.body.text)
+    : s.quiet >= 3 ? flow.noResponse(s, "HIGH", "Caller went silent during the call (3 times in a row): possible collapse")
+    : flow.fail(s, "Sorry, I could not hear you clearly. Please say it again, or type your answer.");
+  onEscalated(s); sendLandmark(s).catch(e => console.error("landmark SMS failed:", e.message));
   const t1 = Date.now(), out = await reply(s, en);
   console.log(`TIMING speech-to-text ${t1 - t0}ms | translate+voice ${Date.now() - t1}ms`);
   db.saveCall(s); db.setReminders(flow.reminders);
@@ -165,6 +213,21 @@ app.post("/api/turn", wrap(async (req, res) => {
   res.json({ ...out, heard: said });
 }));
  
+// ---------- Live location (emergencies only, with the caller's permission) ----------
+const findTrack = (id, t) => handoffs.find(h => h.id === id && h.token && h.token === t);
+app.post("/api/location", (req, res) => {         // the caller's page sends its position every few seconds
+  const h = findTrack(req.body.id, req.body.t); if (!h) return res.status(404).json({ error: "unknown emergency" });
+  if (h.handled || Date.now() - Date.parse(h.ts) > SHARE_MS) return res.json({ stop: true });
+  const lat = +req.body.lat, lng = +req.body.lng, acc = Math.round(+req.body.acc || 0);
+  if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) return res.status(400).json({ error: "bad position" });
+  if (!h.loc) flow.logGlobal("location_shared", { handoff: h.id, acc });
+  h.loc = { lat, lng, acc, ts: Date.now() }; db.saveEscalation(h); res.json({ ok: true });
+});
+app.get("/api/track/:id", (req, res) => {          // staff tracking page (secret link from the alert SMS)
+  const h = findTrack(req.params.id, req.query.t); if (!h) return res.status(404).json({ error: "This tracking link is not valid." });
+  res.json({ name: h.name, urgency: h.urgency, reason: h.reason, landmark: h.landmark || "", loc: h.loc || null, ts: h.ts, handled: !!h.handled, now: Date.now() });
+});
+
 async function finishCall(s) {                  // sends the summary SMS ONCE and saves the call; safe to call repeatedly
   if (s.finished) return; s.finished = true;
   try {
@@ -223,9 +286,10 @@ app.post("/api/outbound/decline", (req, res) => { const c = outbound.find(o => o
  
 // ---------- Supervisor dashboard API ----------
 app.get("/api/supervisor/state", (_, res) => {
-  const now = Date.now(), live = Object.values(sessions).map(x => ({ id: x.id, name: x.p.name || "(identifying)", lang: x.lang, state: x.state, step: x.step, urgency: x.urgency || "", started: x.t0, last: x.last || x.t0, live: now - (x.last || x.t0) < 120000, dir: x.dir || "inbound", phone: String(x.phone).slice(-4) }));
-  res.json({ calls: [...live, ...db.recentCalls(40).filter(c => !sessions[c.id])], escalations: [...handoffs].reverse(), audit: flow.audit.slice(-200).reverse(), messages: db.recentMessages(30) });
+  const now = Date.now(), live = Object.values(sessions).map(x => ({ id: x.id, name: x.p.name || "(identifying)", lang: x.lang, state: x.state, step: x.step, urgency: x.urgency || "", started: x.t0, last: x.last || x.t0, live: now - (x.last || x.t0) < 120000, dir: x.dir || "inbound", phone: String(x.phone).slice(-4), transcript: (x.transcript || []).slice(-30) }));   // live transcript, in English
+  res.json({ now, calls: [...live, ...db.recentCalls(40).filter(c => !sessions[c.id])], escalations: [...handoffs].reverse(), audit: flow.audit.slice(-200).reverse(), messages: db.recentMessages(30) });
 });
+app.get("/api/doctor/appointments", (_, res) => res.json({ appointments: upcoming_appointments() }));   // doctor's page: complaint in English, whatever language the patient spoke
 app.post("/api/supervisor/handled", (req, res) => { const h = handoffs.find(x => x.id === req.body.id); if (h) { h.handled = true; h.handledAt = new Date().toISOString(); db.saveEscalation(h); flow.logGlobal("staff_took_over", { handoff: h.id, call: h.call }); } res.json({ ok: !!h }); });
  
 app.listen(process.env.PORT || 3000, () => console.log("Janmitra Health server (v4: database) running at http://localhost:" + (process.env.PORT || 3000)))
