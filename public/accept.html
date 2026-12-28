@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JanMitra Health – Staff alert</title>
+<style>
+:root{--bg:#f3efe6;--ink:#1d2a24;--card:#fffdf8;--line:#cfc7b4;--mute:#4f574d;--hi:#c0392b;--med:#9a6408;--ok:#1f7a4d}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1512;--ink:#e8efe9;--card:#17211c;--line:#2b3a32;--mute:#a9b8ad;--hi:#e5584a;--med:#e0a030;--ok:#3fbf81}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px Georgia,serif}
+main{max-width:560px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:14px}
+h1{margin:0;font-size:22px}.muted{color:var(--mute)}
+.card{background:var(--card);border:1.5px solid var(--line);border-left:7px solid var(--med);border-radius:14px;padding:14px}.card.HIGH{border-left-color:var(--hi)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:0}dt{color:var(--mute)}dd{margin:0}
+button{width:100%;padding:16px;border:0;border-radius:14px;background:var(--ok);color:#fff;font:700 20px Georgia,serif;cursor:pointer}button:disabled{opacity:.5}
+a.btn{display:block;text-align:center;padding:14px;border:1.5px solid var(--ok);border-radius:14px;color:var(--ok);font-weight:700;text-decoration:none}
+#msg{font-size:18px}
+</style></head><body><main>
+<h1>Staff alert</h1>
+<div id="box" class="muted">Loading…</div>
+<button id="go" hidden>Accept: I will handle this</button>
+<div id="msg" aria-live="polite"></div>
+<div id="links"></div>
+</main>
+<script>
+const q=new URLSearchParams(location.search),id=q.get("id"),k=q.get("k"),$=i=>document.getElementById(i);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let d;
+function links(cb){$("links").innerHTML=(cb?`<a class="btn" href="tel:${esc(cb)}">Call the caller back</a><br>`:"")+(d.track?`<a class="btn" href="${esc(d.track)}">Open live location</a>`:"")}
+async function load(){
+  const r=await fetch(`/api/escalation/${encodeURIComponent(id)}?k=${encodeURIComponent(k)}`);if(!r.ok){$("box").textContent="This link is not valid.";return}
+  d=await r.json();const c=d.card;
+  $("box").outerHTML=`<div class="card ${esc(c.urgency)}" id="box"><dl><dt>Urgency</dt><dd><b>${esc(c.urgency)}</b></dd><dt>Patient</dt><dd>${esc(c.patient)}</dd><dt>Caller</dt><dd>${esc(c.caller)}</dd><dt>Language</dt><dd>${esc(c.language)}</dd><dt>Problem</dt><dd>${esc(c.problem)}</dd><dt>Done</dt><dd>${c.done.map(esc).join("<br>")}</dd><dt>Needed</dt><dd><b>${esc(c.needed)}</b></dd><dt>Location</dt><dd>${esc(c.location)}</dd></dl></div>`;
+  if(d.status.state==="alerting"||d.status.state==="unaccepted"||d.status.state==="new"){$("go").hidden=false}else{$("msg").textContent=d.status.label;links()}
+}
+$("go").onclick=async()=>{$("go").disabled=true;
+  const r=await (await fetch("/api/escalation/accept",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,k})})).json();
+  $("go").hidden=true;$("msg").textContent=r.ok?`You accepted, ${d.who}. Please call the caller back now.`:`Not needed: ${r.reason}.`;links(r.ok&&r.callback)};
+load();
+</script></body></html>

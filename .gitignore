@@ -3,3 +3,5 @@ node_modules/
 janmitra.db
 janmitra.db-*
 users.json
+cache/
+eval-results.json

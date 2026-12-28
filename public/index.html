@@ -24,23 +24,27 @@ a{color:var(--mute);font-size:13px}#ring{position:fixed;top:0;left:0;right:0;z-i
 <div><h1>JanMitra Health</h1><p class="sub">Dial 471 to reach the AI hospital receptionist.</p><p class="demo">Demo with synthetic data only.</p></div>
 <div class="setup">
  <input id="phone" type="tel" placeholder="Your phone for SMS, e.g. +919876543210">
+ <input id="family" type="tel" placeholder="Family member's phone (optional, told only in an emergency)">
 </div>
 <div id="num"></div><div id="status">Enter 471, then press Call</div>
 <div class="pad" id="pad"></div>
 <div class="row"><button id="del" aria-label="Delete">⌫</button><button id="call">Call</button></div>
 <div id="live"><div id="log" aria-live="polite"></div><div id="dbg" class="u"></div><button id="talk">Tap to speak</button><input id="typed" placeholder="Or type your answer, then press Enter"><button id="end">End call</button></div>
-<a href="#" id="rem">Demo: run reminder check now</a>
+<a href="#" id="rem">Demo: AI calls me now (staff login)</a>
+<a href="#" id="att">Demo: AI asks "Are you coming?" (staff login)</a>
 </main>
 <script>
 const $=i=>document.getElementById(i);let dial="",sid=null,rec=null,mic=null,playing=false;
 ["1","2","3","4","5","6","7","8","9","*","0","#"].forEach(k=>{const b=document.createElement("button");b.textContent=k;b.onclick=()=>keypress(k);$("pad").appendChild(b)});
 $("del").onclick=()=>{dial=dial.slice(0,-1);$("num").textContent=dial};
 const log=(c,t)=>{const p=document.createElement("p");p.className=c;p.textContent=t;$("log").appendChild(p);$("log").scrollTop=1e9};
-let outbound=false,ringing=null,ringTimer=null,gen=0,cur=null;
+let outbound=false,ringing=null,ringTimer=null,gen=0,cur=null,now=null,held=null,resumes=0;   // now = what the AI is saying; held = what it was saying when a sound stopped it
 function stopAudio(){gen++;playing=false;cur&&cur.pause();try{speechSynthesis.cancel()}catch(e){}}
 const getAudio=c=>c.audio?Promise.resolve(c.audio):c.lazy?(c.p=c.p||fetch("/api/tts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:c.text,lang:c.lang})}).then(r=>r.json()).then(j=>j.audio).catch(()=>null)):Promise.resolve(null);
-function playOne(c,audio){return new Promise(res=>{if(audio){const a=new Audio("data:audio/wav;base64,"+audio);a.playbackRate=SPEED;a.preservesPitch=true;cur=a;a.onended=res;a.onerror=res;a.play().catch(res)}else{$("status").textContent="Voice unavailable (see the terminal for TTS failed)";try{const u=new SpeechSynthesisUtterance(c.text);u.lang=c.lang||"en-IN";u.rate=SPEED;u.onend=res;u.onerror=res;speechSynthesis.speak(u)}catch(e){res()}}})}
-function speak(clips,after){stopAudio();const g=gen;playing=true;(async()=>{for(let i=0;i<clips.length;i++){if(g!==gen)return;if(clips[i+1])getAudio(clips[i+1]);const a=await getAudio(clips[i]);if(g!==gen)return;await playOne(clips[i],a)}if(g===gen){playing=false;after&&after()}})()}
+function playOne(c,audio){return new Promise(res=>{if(audio){const a=new Audio("data:audio/wav;base64,"+audio);a.playbackRate=SPEED;a.preservesPitch=true;cur=a;a.onended=res;a.onerror=res;a.play().catch(res)}else{const t=setTimeout(()=>{try{speechSynthesis.cancel()}catch(e){}res()},3000+c.text.length*130);const done=()=>{clearTimeout(t);res()};   // no voice for this language on this computer: move on, never hang
+$("status").textContent="Using this computer's basic voice for now";try{const u=new SpeechSynthesisUtterance(c.text);u.lang=c.lang||"en-IN";u.rate=SPEED;u.onend=done;u.onerror=done;speechSynthesis.speak(u)}catch(e){done()}}})}
+function speak(clips,after){stopAudio();const g=gen;playing=true;now={clips,after,i:0};clips.forEach(getAudio);   // ask for every piece at once, so the next one is ready when this one ends
+(async()=>{for(let i=0;i<clips.length;i++){if(g!==gen)return;now.i=i;cur=null;const a=await getAudio(clips[i]);if(g!==gen)return;await playOne(clips[i],a)}if(g===gen){playing=false;after&&after()}})()}
 function keypress(k){if(sid&&$("app").classList.contains("pick")){turn({text:k});return}if(dial.length<12){dial+=k;$("num").textContent=dial}}
 const post=(u,b)=>fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}).then(r=>r.json());
 // Live location: in an emergency the server sends a tracking key; with the caller's permission, the position goes to staff every few seconds
@@ -55,19 +59,24 @@ function shareLocation(k){if(geo&&geo.k.id===k.id)return;stopShare();geo={k,pos:
     {enableHighAccuracy:true,maximumAge:5000,timeout:30000});
   g.beat=setInterval(send,10000)}                  // standing still sends no new positions, so repeat the last one: staff see it is still live
 function stopShare(){if(!geo)return;if(geo.watch!=null)navigator.geolocation.clearWatch(geo.watch);clearInterval(geo.beat);geo=null}
-function show(r){if(r.share)shareLocation(r.share);if(r.wait){$("status").textContent="Staff are on the way. Please stay on the line.";listen();return}
-if(!r.text&&!r.clips){$("status").textContent="Error: "+(r.error||"no reply")+" (see the VS Code terminal)";return}
+let payKeys="";                               // the payment question at the end of a call: the keypad answers 1 (pay now) or 2 (at the hospital)
+function show(r){if(r.keys){payKeys=r.keyHint;$("app").classList.add("pick")}else if(payKeys&&!r.wait){payKeys="";$("app").classList.remove("pick")}
+if(r.share)shareLocation(r.share);if(r.wait){$("status").textContent=r.takeover?"You are talking with "+r.takeover+" from the hospital.":"Staff are on the way. Please stay on the line.";listen();return}
+if(!r.text&&!r.clips){listen();$("status").textContent="Sorry, there was a problem. Please say it again. In an emergency press # or call 112. ("+(r.error||"no reply")+")";return}
+resumes=0;
 const clips=r.clips||[{text:r.text,audio:r.audio,lang:r.lang}];clips.forEach(c=>log("a",c.text));speak(clips,()=>{if(!r.done)listen()});
 if(r.langSet)$("app").classList.remove("pick");
-$("status").textContent=r.done?"All done. End the call to get your SMS.":($("app").classList.contains("pick")?"Press 1 for emergency, or 2 for normal conversation":"Connected")}
+$("status").textContent=r.done?"All done. End the call to get your SMS.":($("app").classList.contains("pick")?(payKeys||"Press 1 for emergency, or 2 for normal conversation"):"Connected")}
 $("call").onclick=async()=>{
   if(dial!=="471")return $("status").textContent="Number not in service. Dial 471.";
   if(!/^\+?\d{10,13}$/.test($("phone").value.replace(/\s/g,""))){$("phone").focus();return $("status").textContent="Type your phone number in the box above, then press Call."}
   $("status").textContent="Calling…";await micOn();   // ask for the microphone now, so the caller can talk over the welcome message
-  const r=await post("/api/start",{phone:$("phone").value.replace(/\s/g,"")});
+  const r=await post("/api/start",{phone:$("phone").value.replace(/\s/g,""),family:$("family").value});
   sid=r.sid;$("app").classList.add("call","pick");$("log").innerHTML="";show(r)};
 function dropRec(){if(rec){rec.discard=true;if(rec.mr.state!=="inactive")rec.mr.stop();rec=null}}
-async function turn(body){stopAudio();dropRec();if(outbound){outbound=false;$("app").classList.remove("pick")}$("status").textContent="Thinking…";const r=await post("/api/turn",{sid,...body});if(r.heard)log("u","You: "+r.heard);show(r)}
+async function turn(body){const h=body.barge?held:null,wasOut=outbound;held=null;stopAudio();dropRec();if(outbound){outbound=false;$("app").classList.remove("pick")}$("status").textContent="Thinking…";let r;try{r=await post("/api/turn",{sid,...body})}catch(e){$("status").textContent="Connection lost. Please try again. In an emergency call 112.";return}
+if(!sid)return;if(r.resume){if(wasOut){outbound=true;$("app").classList.add("pick")}$("status").textContent="Connected";if(h){resumes++;speak(h.clips,h.after)}else listen();return}   // only a noise: carry on from the same sentence
+if(r.heard)log("u","You: "+r.heard);show(r)}
 $("typed").onkeydown=e=>{if(e.key==="Enter"&&e.target.value){const t=e.target.value;e.target.value="";turn({text:t})}};
 // Listening. The microphone stays open for the whole call (echo cancellation on), so the caller can talk over the AI (barge-in):
 // an emergency caller never has to wait for a prompt to finish. While the AI speaks, a loud voice that lasts 0.25 s stops the AI.
@@ -77,7 +86,7 @@ $("typed").onkeydown=e=>{if(e.key==="Enter"&&e.target.value){const t=e.target.va
 const Q=new URLSearchParams(location.search),DEBUG=Q.has("debug"),BARGE_MIN=+Q.get("barge")||12,SPEECH=16;
 // Elderly-friendly pace: the AI speaks a little slower (pitch kept natural; ?speed=1 for normal), and the caller gets more time:
 // 15 s to start answering, a 1.5 s pause before we treat the answer as finished, and up to 30 s per answer.
-const SPEED=+Q.get("speed")||0.9,WAIT_START=15000,PAUSE_END=1500,MAX_ANSWER=30000;
+const SPEED=+Q.get("speed")||1,WAIT_START=15000,PAUSE_END=1500,MAX_ANSWER=30000;
 async function micOn(){if(mic)return true;try{
   const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
   const ctx=new AudioContext(),an=ctx.createAnalyser();an.fftSize=1024;ctx.createMediaStreamSource(st).connect(an);
@@ -91,13 +100,13 @@ function listenUI(){$("talk").classList.add("on");$("talk").textContent="Listeni
 function tick(){
   if(!mic||!sid)return;const m=level(),n=Date.now();
   if(playing){                                     // the AI is talking: is the caller talking over it?
-    mic.floor=m<mic.floor?mic.floor*.9+m*.1:mic.floor*.995+m*.005;   // falls fast, rises slowly
+    if(cur&&!cur.paused&&!cur.ended)mic.floor=m<mic.floor?mic.floor*.9+m*.1:mic.floor*.995+m*.005;   // falls fast, rises slowly
     const thr=Math.max(BARGE_MIN,mic.floor*2.5);
     mic.hot=m>thr?mic.hot+1:Math.max(0,mic.hot-1);
     if(DEBUG)$("dbg").textContent=`AI talking · mic ${m} · floor ${mic.floor.toFixed(1)} · needs ${thr.toFixed(0)} · ${mic.hot}/4`;
     if(mic.hot===1&&!rec)startRec("pending");
     if(rec&&rec.mode==="pending"){
-      if(mic.hot>=4){rec.mode="listen";rec.spoke=true;rec.last=n;rec.t0=n;stopAudio();listenUI()}   // barge-in: stop the AI and listen
+      if(mic.hot>=4){rec.mode="listen";rec.spoke=true;rec.last=n;rec.t0=n;held=now&&resumes<2?{clips:now.clips.slice(now.i),after:now.after}:null;rec.barge=!!held;stopAudio();listenUI()}   // barge-in: stop the AI and listen
       else if(mic.hot===0)dropRec()}             // only a blip or echo: forget it
     return}
   mic.hot=0;if(DEBUG)$("dbg").textContent=`listening · mic ${m} · speech above ${SPEECH}`;if(!rec||rec.mode!=="listen")return;
@@ -108,15 +117,22 @@ async function recDone(r){
   if(r.discard||!sid)return;
   if(!r.spoke&&!r.force)return turn({silent:true});   // silence is reported too: the menu repeats, or staff are alerted if it goes on
   const blob=new Blob(r.chunks,{type:r.mr.mimeType});const b64=await new Promise(x=>{const f=new FileReader();f.onload=()=>x(f.result.split(",")[1]);f.readAsDataURL(blob)});
-  turn({audio:b64,mime:r.mr.mimeType})}
+  turn({audio:b64,mime:r.mr.mimeType,barge:!!r.barge})}
 async function listen(){if(!sid||(rec&&rec.mode==="listen"))return;if(!await micOn())return;dropRec();startRec("listen")}
 $("talk").onclick=()=>{if(rec&&rec.mode==="listen"){rec.force=true;rec.mr.stop()}else{stopAudio();listen()}};
 $("end").onclick=async()=>{await post("/api/end",{sid});stopAudio();dropRec();micOff();sid=null;dial="";$("num").textContent="";$("app").classList.remove("call","pick");$("status").textContent="Call ended. Check your SMS."};
-$("rem").onclick=async e=>{e.preventDefault();const r=await post("/api/test-reminders",{});$("status").textContent="Sent "+(r.sent||0)+" reminder(s). A reminder call will ring on this page within 3 seconds."};
+const ringMe=u=>async e=>{e.preventDefault();const r=await fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({phone:$("phone").value})});
+  if(r.status===401){$("status").innerHTML='Staff login needed first: <a href="/login.html?next=/" target="_blank">log in</a>, then press again.';return}const j=await r.json();$("status").textContent=j.ok?"The AI is calling you. It rings within 3 seconds.":j.reason||j.error};
+$("rem").onclick=ringMe("/api/test-reminders/call");$("att").onclick=ringMe("/api/staff/attendance/demo");
 function ringBeep(){try{const c=new AudioContext(),o=c.createOscillator();o.frequency.value=700;o.connect(c.destination);o.start();setTimeout(()=>{o.stop();c.close()},400)}catch(e){}}
 function stopRing(){clearInterval(ringTimer);$("ring").hidden=true}
-async function poll(){if(sid||ringing)return;try{const r=await (await fetch("/api/outbound/ringing?phone="+encodeURIComponent($("phone").value))).json();if(r.call){ringing=r.call;$("ringinfo").textContent="Appointment reminder for "+r.call.name;$("ring").hidden=false;ringBeep();ringTimer=setInterval(ringBeep,1200)}}catch(e){}}
+async function poll(){if(sid||ringing)return;try{const r=await (await fetch("/api/outbound/ringing?phone="+encodeURIComponent($("phone").value))).json();if(r.call){ringing=r.call;$("ringinfo").textContent=(r.call.kind!=="reminder"?"The hospital is calling ":"Appointment reminder for ")+r.call.name;$("ring").hidden=false;ringBeep();ringTimer=setInterval(ringBeep,1200)}}catch(e){}}
 setInterval(poll,3000);
-$("ans").onclick=async()=>{const id=ringing.id;ringing=null;stopRing();await micOn();const r=await post("/api/outbound/answer",{id});if(!r.sid){$("status").textContent="Call could not be connected";return}sid=r.sid;outbound=true;$("app").classList.add("call","pick");$("log").innerHTML="";show(r)};
+// Staff takeover: a staff member's words (already in the caller's language and voice) are fetched and played when the caller is not mid-sentence
+let staffQ=[],takeoverBy=null;
+async function staffPoll(){if(!sid)return;try{const r=await (await fetch("/api/staff-msgs?sid="+encodeURIComponent(sid))).json();takeoverBy=r.takeover;if(r.share)shareLocation(r.share);if(r.clips&&r.clips.length){staffQ.push(...r.clips);if(r.urgent){stopAudio();dropRec()}}
+  if(staffQ.length&&!playing&&!(rec&&rec.spoke)){const clips=staffQ.splice(0);dropRec();clips.forEach(c=>log("a",(takeoverBy?"Staff: ":"")+c.text));$("status").textContent=takeoverBy?"You are talking with "+takeoverBy+" from the hospital.":"";speak(clips,()=>listen())}}catch(e){}}
+setInterval(staffPoll,1500);
+$("ans").onclick=async()=>{const id=ringing.id;ringing=null;stopRing();$("status").textContent="Connecting…";await micOn();const r=await post("/api/outbound/answer",{id});if(!r.sid){$("status").textContent="Call could not be connected";return}sid=r.sid;outbound=true;$("app").classList.add("call","pick");$("log").innerHTML="";show(r)};
 $("dec").onclick=()=>{post("/api/outbound/decline",{id:ringing.id});ringing=null;stopRing()};
 </script></body></html>

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JanMitra Health – Staff login</title>
+<style>
+:root{--bg:#f3efe6;--ink:#1d2a24;--card:#fffdf8;--line:#cfc7b4;--mute:#4f574d;--ok:#1f7a4d;--hi:#c0392b}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1512;--ink:#e8efe9;--card:#17211c;--line:#2b3a32;--mute:#a9b8ad;--ok:#3fbf81;--hi:#e5584a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px Georgia,serif}
+main{max-width:400px;margin:8vh auto 0;padding:16px}form{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:12px}
+h1{margin:0 0 4px;font-size:22px}label{display:flex;flex-direction:column;gap:4px;font-size:15px;color:var(--mute)}
+input{padding:12px;font:17px Georgia,serif;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+button{padding:14px;border:0;border-radius:12px;background:var(--ok);color:#fff;font:700 18px Georgia,serif;cursor:pointer}#err{color:var(--hi);min-height:1.2em}
+</style></head><body><main>
+<form id="f"><h1>Staff login</h1><div style="color:var(--mute);font-size:14px">Supervisor, doctor's list and impact pages</div>
+<label>Your name<input id="name" autocomplete="name" required></label>
+<label>Password<input id="pw" type="password" autocomplete="current-password" required></label>
+<button>Log in</button><div id="err" role="alert"></div></form>
+</main><script>
+const next=new URLSearchParams(location.search).get("next")||"/supervisor.html";
+document.getElementById("f").onsubmit=async e=>{e.preventDefault();
+  const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:document.getElementById("name").value,password:document.getElementById("pw").value})});
+  const j=await r.json().catch(()=>({}));if(j.ok)location.href=/^\/[a-z]+\.html$/.test(next)?next:"/supervisor.html";else document.getElementById("err").textContent=j.error||"Could not log in."};
+</script></body></html>

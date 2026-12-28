@@ -13,19 +13,27 @@ h2{margin:6px 0 0;font-size:17px;color:var(--mute)}
 .time{font-weight:700;font-size:19px}.who{font-weight:700;font-size:18px}
 .complaint{grid-column:2;font-size:19px;line-height:1.4}.complaint b{color:var(--accent);font-size:14px;letter-spacing:.04em;text-transform:uppercase;display:block}
 .meta{grid-column:2;font-size:14px;color:var(--mute)}.pill{display:inline-block;padding:1px 8px;margin-left:6px;border-radius:10px;border:1.5px solid var(--mute);font-size:13px;font-weight:400;vertical-align:2px}
-.pill.new{border-color:var(--accent);color:var(--accent)}.pill.ok{border-color:var(--ok);color:var(--ok)}
+button.paid{margin-left:6px;padding:2px 10px;border-radius:10px;border:1.5px solid var(--ok);background:none;color:var(--ok);font:inherit;font-size:13px;font-weight:400;cursor:pointer}.pill.new{border-color:var(--accent);color:var(--accent)}.pill.ok{border-color:var(--ok);color:var(--ok)}
+#att{background:var(--card);border:1.5px solid var(--line);border-left:7px solid var(--accent);border-radius:14px;padding:12px 14px}#att h2{margin:0 0 6px;color:var(--ink)}#att .r{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}
+#att .b{display:flex;flex-wrap:wrap;gap:8px}#att .b>*{padding:8px 14px;border-radius:12px;border:1.5px solid var(--ok);background:none;color:var(--ok);font:600 15px Georgia,serif;text-decoration:none;cursor:pointer}#att .b .free{border-color:var(--accent);color:var(--accent)}
 @media(max-width:520px){.appt{grid-template-columns:1fr}.complaint,.meta{grid-column:1}}
 </style></head><body>
 <main>
 <header><div><h1>Doctor's list</h1><div class="muted">Upcoming appointments · complaint in English, whatever language the patient spoke · demo with synthetic data</div></div>
 <select id="doc" aria-label="Show appointments for"><option value="">All doctors</option></select></header>
+<div id="money" class="muted"></div>
+<section id="att" hidden></section>
 <div id="list" aria-live="polite">Loading…</div>
 <div class="muted" id="upd"></div>
 </main>
 <script>
 const $=i=>document.getElementById(i),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const LANG={"en-IN":"English","kn-IN":"Kannada","hi-IN":"Hindi","ta-IN":"Tamil","te-IN":"Telugu","ml-IN":"Malayalam","mr-IN":"Marathi","bn-IN":"Bengali","gu-IN":"Gujarati","pa-IN":"Punjabi"};
-let all=[];
+const PAY={hospital:"Pays at hospital",link_sent:"UPI details sent",claimed:"Says paid: check UPI account",paid:"Paid",demo_paid:"Paid (demo)"};
+async function paid(id){if(!confirm("Has the money for "+id+" arrived?"))return;await fetch("/api/doctor/paid",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});load()}
+let all=[],fee=0;
+function money(){const n=x=>all.filter(a=>a.pay===x).length,rs=k=>"₹"+k*fee;const p=[["Paid",n("paid")],["Paid (demo)",n("demo_paid")],["To check",n("claimed")],["UPI details sent",n("link_sent")],["Pays at hospital",n("hospital")]].filter(x=>x[1]);
+  $("money").innerHTML=p.length?"<b>Payments:</b>"+p.map(([l,c])=>`<span class="pill ${/^Paid/.test(l)?"ok":l==="To check"?"new":""}">${l}: ${c} (${rs(c)})</span>`).join(""):""}
 function render(){
   const pick=$("doc").value,list=all.filter(a=>!pick||a.doctor===pick);
   if(!list.length){$("list").innerHTML='<div class="muted">No upcoming appointments.</div>';return}
@@ -33,12 +41,19 @@ function render(){
   for(const a of list){
     if(a.date!==day){day=a.date;h+=`<h2>${esc(a.dateText)}</h2>`}
     h+=`<div class="appt"><div class="time">${esc(a.time)}</div>
-      <div class="who">${esc(a.name)}${a.ptype?`<span class="pill ${a.ptype==="new"?"new":""}">${a.ptype==="new"?"New patient":"Returning"}</span>`:""}${a.confirmed?'<span class="pill ok">Confirmed</span>':""}</div>
+      <div class="who">${esc(a.name)}${a.age!=null?`<span class="muted" style="font-weight:400">, ${a.age===0?"under 1 year":esc(a.age)+" years"}</span>`:""}${a.bookedBy?'<span class="pill new">Booked by family</span>':""}${a.ptype?`<span class="pill ${a.ptype==="new"?"new":""}">${a.ptype==="new"?"New patient":"Returning"}</span>`:""}${a.attend?`<span class="pill ${a.attend.status==="yes"?"ok":/^no/.test(a.attend.status)?"new":""}">${esc(a.attend.label)}</span>`:a.confirmed?'<span class="pill ok">Confirmed</span>':""}${PAY[a.pay]?`<span class="pill ${/paid/.test(a.pay)?"ok":a.pay==="claimed"?"new":""}">${PAY[a.pay]}${a.payRef?" · Ref "+esc(a.payRef):""}</span>`:""}${PAY[a.pay]&&!/paid/.test(a.pay)?` <button class="paid" onclick="paid('${esc(a.id)}')">Mark paid</button>`:""}</div>
       <div class="complaint"><b>Complaint</b>${a.complaint?esc(a.complaint):'<span class="muted">Not stated</span>'}</div>
-      <div class="meta">${esc(a.doctor)} · ${esc(a.dept)}${a.lang?` · Patient spoke ${esc(LANG[a.lang]||a.lang)}`:""} · ID ${esc(a.id)}</div></div>`}
+      <div class="meta">${a.bookedBy?`Booked by ${esc(a.bookedBy)} · `:""}${esc(a.doctor)} · ${esc(a.dept)}${a.lang?` · Patient spoke ${esc(LANG[a.lang]||a.lang)}`:""} · ID ${esc(a.id)}</div></div>`}
   $("list").innerHTML=h}
+// "Are they coming?" The AI has asked everyone; only patients who said no or could not be reached need a person.
+async function att(u,id,ask){if(ask&&!confirm(ask))return;const r=await (await fetch("/api/staff/attendance/"+u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})})).json();if(!r.ok)alert(r.reason||"This has already changed.");load()}
+function coming(d){const c=d.counts,n=c.yes+c.waiting+c.no+c.no_answer+c.freed;$("att").hidden=!n;if(!n)return;
+  $("att").innerHTML='<h2>Are they coming?</h2>'+[["Coming",c.yes,"ok"],["Waiting for an answer",c.waiting,""],["Not coming",c.no,"new"],["No answer",c.no_answer,"new"],["Times freed",c.freed,"ok"]].filter(x=>x[1]).map(([l,k,p])=>`<span class="pill ${p}">${l}: ${k}</span>`).join("")
+  +d.todo.map(x=>`<div class="r"><div><b>${esc(x.name)}</b> · ${esc(x.when)} · ${esc(x.doctor)}<div class="muted">${esc(x.why)}${x.who?" · Booked by "+esc(x.who):""}. Still booked.</div></div>
+    <div class="b"><a href="tel:${esc(x.phone)}">Call patient</a><button onclick="att('coming','${esc(x.id)}')">They are coming</button><button class="free" onclick="att('free','${esc(x.id)}','Cancel this appointment and give the time to another patient? The patient gets an SMS.')">Free this slot</button></div></div>`).join("")
+  +d.refunds.map(x=>`<div class="r"><div><b>${esc(x.name)}</b> · ${esc(x.id)} is cancelled but was paid. Return the money.</div></div>`).join("")}
 async function load(){
-  try{all=(await (await fetch("/api/doctor/appointments")).json()).appointments;
+  try{const r=await (await fetch("/api/doctor/appointments")).json();all=r.appointments;fee=r.fee;money();coming(await (await fetch("/api/staff/attendance")).json());
     const docs=[...new Set(all.map(a=>a.doctor))].sort(),sel=$("doc"),cur=sel.value;
     sel.innerHTML='<option value="">All doctors</option>'+docs.map(d=>`<option${d===cur?" selected":""}>${esc(d)}</option>`).join("");
     render();$("upd").textContent="Updated "+new Date().toLocaleTimeString()}

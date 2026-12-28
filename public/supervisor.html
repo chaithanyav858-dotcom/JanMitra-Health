@@ -22,13 +22,20 @@ h2{margin:0 0 8px;font-size:16px}.wide{grid-column:1/-1}
 #conv{max-height:340px;overflow:auto;display:flex;flex-direction:column;gap:6px}.msg{padding:7px 10px;border-radius:10px;max-width:85%;line-height:1.4}
 .msg.caller{align-self:flex-start;background:color-mix(in srgb,var(--med) 16%,transparent)}.msg.ai{align-self:flex-end;background:color-mix(in srgb,var(--ok) 14%,transparent)}
 .msg small{display:block;color:var(--mute);font-size:11px}
+.st{margin:6px 0;padding:4px 8px;border-radius:8px;background:color-mix(in srgb,var(--med) 14%,transparent)}.st.accepted,.st.resolved{background:color-mix(in srgb,var(--ok) 14%,transparent)}.st.unaccepted{background:color-mix(in srgb,var(--hi) 18%,transparent)}
+dl.card{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:6px 0;font-size:14px}dl.card dt{color:var(--mute)}dl.card dd{margin:0}
+button.sec{background:none;color:var(--ok);border:1.5px solid var(--ok)}
 #snd{background:none;color:var(--mute);border:1.5px solid var(--line)}
+.callme{display:inline-flex;gap:6px;align-items:center}.callme input{width:130px;padding:4px 6px}
+.msg.staff{align-self:flex-end;background:color-mix(in srgb,var(--hi) 14%,transparent)}
+#tk{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}#tk input{flex:1;min-width:220px;padding:7px 10px;font:14px Georgia,serif;border:1.5px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+button.rec{background:var(--hi)}
 </style></head><body>
-<header><h1>JanMitra Health – Supervisor</h1><span class="demo">Demo with synthetic data only</span><a href="doctor.html" target="_blank" rel="noopener">Doctor's list ↗</a><span class="mono" id="upd"></span><button id="snd">🔈 Click to turn on the alarm sound</button></header>
+<header><h1>JanMitra Health – Supervisor</h1><span class="demo">Demo with synthetic data only</span><a href="doctor.html" target="_blank" rel="noopener">Doctor's list ↗</a><a href="impact.html" target="_blank" rel="noopener">Impact ↗</a><a href="rebook.html">Doctor unavailable &amp; waitlist</a><a href="evaluate.html">Evaluation</a><span class="mono" id="upd"></span><span class="callme"><input id="cmPhone" inputmode="tel" placeholder="Your phone" aria-label="Your phone number"><button id="cmBtn" title="Twilio rings this phone and the AI receptionist answers">📞 Call me</button><span id="cmMsg" class="muted"></span></span><button id="logout">Log out</button><button id="snd">🔈 Click to turn on the alarm sound</button></header>
 <div class="grid">
 <section><h2>Live calls <span class="mono">click a call to see the conversation</span></h2><div class="list"><table><thead><tr><th>Caller</th><th>Language</th><th>State</th><th>Urgency</th><th>Status</th></tr></thead><tbody id="calls"></tbody></table></div></section>
 <section><h2>Escalation queue <span class="mono" id="ecount"></span></h2><div class="list" id="esc"></div></section>
-<section class="wide" id="convbox" hidden><h2>Conversation <span class="mono" id="convinfo"></span></h2><div id="conv" aria-live="polite"></div></section>
+<section class="wide" id="convbox" hidden><h2>Conversation <span class="mono" id="convinfo"></span></h2><div id="conv" aria-live="polite"></div><div id="tk"></div></section>
 <section class="wide" id="mapbox" hidden><h2>📍 Live location <span class="mono" id="mapinfo"></span></h2><div id="map"></div><div id="mapmeta"></div></section>
 <section class="wide"><h2>Messages sent to patients and staff (SMS)</h2><div class="list"><table><thead><tr><th>Time</th><th>To</th><th>Status</th><th>Message</th></tr></thead><tbody id="msgs"></tbody></table></div></section>
 <section class="wide"><h2>Audit log (tool calls, state changes, red flags)</h2><div class="list"><table><thead><tr><th>Time</th><th>Caller</th><th>Event</th><th>Details</th></tr></thead><tbody id="audit"></tbody></table></div></section>
@@ -48,9 +55,9 @@ async function load(){
   if(fresh.length&&!first)alarm();first=false;
   document.title=hi.length?"🚨 "+hi.length+" HIGH – Supervisor":"JanMitra Health – Supervisor";
   drawConv(d.calls);
-  $("calls").innerHTML=d.calls.map(c=>`<tr class="${c.id===selCall?"sel":""}" onclick="pickCall('${esc(c.id)}')"><td>${esc(c.name)}${c.dir==="outbound"?' <span class="pill">outbound reminder</span>':""} <span class="mono">…${esc(c.phone)}</span></td><td>${esc(LANG[c.lang]||"choosing")}</td><td>${esc(c.state)}</td><td>${c.urgency?`<span class="pill ${c.urgency}">${c.urgency}</span>`:""}</td><td>${c.live?'<span class="pill live">live</span>':'<span class="muted">ended</span>'}</td></tr>`).join("")||'<tr><td colspan="5" class="muted">No calls yet</td></tr>';
+  $("calls").innerHTML=d.calls.map(c=>`<tr class="${c.id===selCall?"sel":""}" onclick="pickCall('${esc(c.id)}')"><td>${esc(c.name)}${c.dir==="outbound"?' <span class="pill">outbound reminder</span>':""}${c.channel==="phone"?' <span class="pill">📞 phone</span>':""} <span class="mono">…${esc(c.phone)}</span></td><td>${esc(LANG[c.lang]||"choosing")}</td><td>${esc(c.state)}</td><td>${c.urgency?`<span class="pill ${c.urgency}">${c.urgency}</span>`:""}</td><td>${c.live?'<span class="pill live">live</span>':'<span class="muted">ended</span>'}</td></tr>`).join("")||'<tr><td colspan="5" class="muted">No calls yet</td></tr>';
   const open=d.escalations.filter(e=>!e.handled).length;$("ecount").textContent=open+" open";
-  $("esc").innerHTML=d.escalations.map(e=>`<div class="esc ${e.urgency} ${e.handled?"done":""}"><b>${esc(e.name)}</b> <span class="pill ${e.urgency}">${e.urgency}</span> <span class="muted">${esc(LANG[e.lang]||"")} · ${tm(e.ts)}</span><div><b>Reason:</b> ${esc(e.reason)}</div>${locLine(e,d.now)}<pre>${esc(e.summary)}</pre><details><summary class="muted">Transcript</summary>${(e.transcript||[]).map(t=>`<div class="mono">${esc(t.who)}: ${esc(t.text)}</div>`).join("")}</details>${e.handled?'<span class="muted">Handled by staff at '+tm(e.handledAt)+'</span>':`<button onclick="took('${e.id}')">Staff took over</button>`}</div>`).join("")||'<div class="muted">No escalations</div>';
+  $("esc").innerHTML=d.escalations.map(e=>`<div class="esc ${e.urgency} ${e.handled?"done":""}"><b>${esc(e.name)}</b> <span class="pill ${e.urgency}">${e.urgency}</span> <span class="muted">${esc(LANG[e.lang]||"")} · ${tm(e.ts)}${e.alertSec!=null?` · staff alerted ${e.alertSec} s after the call began`:""}</span><div><b>Reason:</b> ${esc(e.reason)}</div>${locLine(e,d.now)}${stCard(e)}<details><summary class="muted">Summary and transcript</summary><pre>${esc(e.summary)}</pre>${(e.transcript||[]).map(t=>`<div class="mono">${esc(t.who)}: ${esc(t.text)}</div>`).join("")}</details>${actions(e)}</div>`).join("")||'<div class="muted">No escalations</div>';
   $("msgs").innerHTML=(d.messages||[]).map(m=>`<tr><td class="mono">${tm(m.ts)}</td><td class="mono">${esc(m.to)}</td><td><span class="pill ${m.status==="failed"?"HIGH":m.status==="sent"?"live":""}">${esc(m.status)}</span>${m.detail?`<div class="mono">${esc(m.detail)}</div>`:""}</td><td>${esc(m.body)}</td></tr>`).join("")||'<tr><td colspan="4" class="muted">No messages yet</td></tr>';
   $("audit").innerHTML=d.audit.map(a=>`<tr><td class="mono">${tm(a.ts)}</td><td>${esc(a.name||a.call)}</td><td>${esc(a.type)}</td><td class="mono">${esc(JSON.stringify(a.detail))}</td></tr>`).join("");
   drawMap(d.escalations,d.now);
@@ -59,7 +66,7 @@ async function load(){
 // Live location of emergency callers (shared from their phone, with permission)
 const ago=(ts,now)=>{const x=Math.max(0,Math.round((now-ts)/1000));return x<60?x+" s ago":Math.round(x/60)+" min ago"};
 const dir=l=>`https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lng}`;
-function locLine(e,now){let h="";
+function locLine(e,now){let h=e.family?`<div>👪 Family informed by SMS (${esc(e.family)})</div>`:"";
   if(e.landmark)h+=`<div><b>Where (caller said):</b> ${esc(e.landmark)}</div>`;
   if(e.loc)h+=`<div>📍 ±${e.loc.acc} m · updated ${ago(e.loc.ts,now)} · <a href="#" onclick="pick('${e.id}');return false">Show on map</a> · <a href="${dir(e.loc)}" target="_blank" rel="noopener">Directions</a>${e.token?` · <a href="track.html?id=${e.id}&t=${e.token}" target="_blank" rel="noopener">Staff link</a>`:""}</div>`;
   else if(e.urgency==="HIGH"&&!e.handled)h+=`<div class="muted">📍 Waiting for the caller's location…</div>`;
@@ -83,9 +90,40 @@ function drawConv(calls){
   const c=calls.find(x=>x.id===selCall)||calls.find(x=>x.live);
   $("convbox").hidden=!c;if(!c)return;
   $("convinfo").textContent=`${c.name||"Caller"} · spoke ${LANG[c.lang]||"(choosing)"} · shown in English${c.live?" · live":""}`;
-  const html=(c.transcript||[]).map(t=>`<div class="msg ${t.who==="ai"?"ai":"caller"}"><small>${t.who==="ai"?"JanMitra AI":"Patient"} · ${tm(t.ts)}</small>${esc(t.text)}</div>`).join("")||'<div class="muted">Nothing said yet.</div>';
+  drawTk(c);
+  const html=(c.transcript||[]).map(t=>`<div class="msg ${t.who==="ai"?"ai":t.who==="staff"?"staff":"caller"}"><small>${t.who==="ai"?"JanMitra AI":t.who==="staff"?"Staff · "+esc(t.by||""):"Patient"} · ${tm(t.ts)}</small>${esc(t.text)}</div>`).join("")||'<div class="muted">Nothing said yet.</div>';
   if(html===lastConv)return;lastConv=html;
   const box=$("conv"),atEnd=box.scrollHeight-box.scrollTop-box.clientHeight<40;box.innerHTML=html;if(atEnd)box.scrollTop=box.scrollHeight}
-async function took(id){await fetch("/api/supervisor/handled",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});load()}
+// Accept and Resolved are separate. Only one person can accept: the server refuses a second one.
+const me=()=>"me";   // the server uses the logged-in staff name
+$("cmBtn").onclick=async()=>{const m=$("cmMsg");m.textContent="Calling…";try{const r=await (await fetch("/api/supervisor/call-me",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({phone:$("cmPhone").value})})).json();m.textContent=r.ok?"Ringing your phone":"Not done: "+r.error}catch(e){m.textContent="Not done: "+e.message}};
+$("logout").onclick=async()=>{await fetch("/api/logout",{method:"POST"});location.href="/login.html?next=/supervisor.html"};
+// ---------- Staff takeover: talk to the caller through JanMitra (you speak or type English; they hear their own language) ----------
+let myName=null,tkKey="",staffRec=null;fetch("/api/me").then(r=>r.json()).then(r=>{myName=r.name});
+const tpost=(u,b)=>fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}).then(r=>r.json());
+function drawTk(c){const mine=c.takeover&&c.takeover===myName,key=[c.id,c.live,c.takeover,mine].join("|");if(key===tkKey)return;tkKey=key;const tk=$("tk");
+  if(!c.live){tk.innerHTML="";return}
+  if(!c.takeover){tk.innerHTML='<button id="tkGo">🎧 Take over this call</button><span class="muted">The AI stops; you talk to the caller in English, they hear their own language.</span>';$("tkGo").onclick=()=>tkDo("takeover",c.id);return}
+  if(!mine){tk.innerHTML='<span class="muted">Taken over by '+esc(c.takeover)+'</span>';return}
+  tk.innerHTML='<input id="tkText" placeholder="Type what to say (English), then Enter" aria-label="Message to the caller"><button id="tkSend">Send</button><button id="tkMic">🎤 Speak</button><button class="sec" id="tkBack">Hand back to AI</button><span id="tkMsg" class="muted"></span>';
+  const send=async()=>{const v=$("tkText").value.trim();if(!v)return;$("tkText").value="";$("tkMsg").textContent="Sending…";const r=await tpost("/api/supervisor/say",{call:c.id,text:v});$("tkMsg").textContent=r.ok?"Said":"Not sent: "+r.reason;lastConv="";load()};
+  $("tkSend").onclick=send;$("tkText").onkeydown=e=>{if(e.key==="Enter")send()};$("tkBack").onclick=()=>tkDo("handback",c.id);$("tkMic").onclick=()=>tkMic(c.id)}
+async function tkDo(kind,id){const r=await tpost("/api/supervisor/"+kind,{call:id});if(!r.ok)alert("Not done: "+r.reason);tkKey="";lastConv="";load()}
+async function tkMic(id){const b=$("tkMic"),m=$("tkMsg");
+  if(staffRec){staffRec.stop();return}                       // second click: stop and send
+  try{const st=await navigator.mediaDevices.getUserMedia({audio:true}),mr=new MediaRecorder(st),ch=[];staffRec=mr;
+    mr.ondataavailable=e=>ch.push(e.data);mr.onstop=async()=>{staffRec=null;st.getTracks().forEach(x=>x.stop());b.textContent="🎤 Speak";b.classList.remove("rec");m.textContent="Sending…";
+      const blob=new Blob(ch,{type:mr.mimeType}),b64=await new Promise(x=>{const f=new FileReader();f.onload=()=>x(f.result.split(",")[1]);f.readAsDataURL(blob)});
+      const r=await tpost("/api/supervisor/say",{call:id,audio:b64,mime:mr.mimeType});m.textContent=r.ok?"Said: "+r.heard:"Not sent: "+r.reason;lastConv="";load()};
+    mr.start();b.textContent="■ Stop and send";b.classList.add("rec");m.textContent="Recording… speak now"}catch(e){m.textContent="Microphone not available: "+e.message}}
+async function act(kind,id){const by=me();if(!by)return;const r=await (await fetch("/api/supervisor/"+kind,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,by})})).json();if(!r.ok)alert("Not done: "+r.reason);load()}
+async function took(id){act("resolve",id)}
+function stCard(e){const s=e.status||{},c=e.card;
+  const cd=s.state==="alerting"&&s.nextInSec!=null?` · next alert in <b data-cd="${Date.now()+s.nextInSec*1000}">${s.nextInSec}</b> s`:"";
+  return `<div class="st ${esc(s.state)}"><b>${esc(s.label||"")}</b>${cd}${e.esc?.sent?.length?` · alerted: ${esc([...new Set(e.esc.sent.map(x=>x.to))].join(", "))}`:""}</div>`+
+   (c?`<dl class="card"><dt>Patient</dt><dd>${esc(c.patient)}</dd><dt>Caller</dt><dd>${esc(c.caller)}</dd><dt>Problem</dt><dd>${esc(c.problem)}</dd><dt>Done</dt><dd>${c.done.map(esc).join("; ")}</dd><dt>Needed</dt><dd><b>${esc(c.needed)}</b></dd><dt>Location</dt><dd>${esc(c.location)}</dd></dl>`:"")}
+function actions(e){if(e.handled)return `<span class="muted">Resolved by ${esc(e.resolvedBy||e.acceptedBy||"staff")} at ${tm(e.handledAt)}</span>`;
+  return (e.acceptedAt?"":`<button onclick="act('accept','${e.id}')">Accept</button> `)+`<button class="sec" onclick="act('resolve','${e.id}')">Resolved</button>`}
+setInterval(()=>document.querySelectorAll("[data-cd]").forEach(x=>x.textContent=Math.max(0,Math.ceil((+x.dataset.cd-Date.now())/1000))),500);
 load();setInterval(load,2000);
 </script></body></html>
