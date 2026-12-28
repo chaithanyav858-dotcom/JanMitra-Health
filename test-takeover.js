@@ -17,7 +17,7 @@ const fake = createServer((req, res) => {           // fake Sarvam: translation 
 await new Promise(r => fake.on("listening", r));
 const PORT = 3000 + Math.floor(Math.random() * 900) + 50, B = `http://localhost:${PORT}`, cache = mkdtempSync(join(tmpdir(), "jm-cache-"));
 const srv = spawn(process.execPath, ["server.js"], { env: { ...process.env, PORT: String(PORT), DB_FILE: ":memory:", STAFF_PASSWORD: "pw", SARVAM_API_KEY: "fake", LLM_UNDERSTANDING: "off",
-  SARVAM_API_URL: `http://localhost:${fake.address().port}`, CACHE_DIR: cache, SMS_PROVIDER: "console", STAFF_CONTACTS: "", STAFF_PHONE: "", PUBLIC_URL: "", TWILIO_SID: "", UPI_ID: "", PAYMENT_DEMO: "" }, stdio: ["ignore", "pipe", "pipe"] });
+  SARVAM_API_URL: `http://localhost:${fake.address().port}`, CACHE_DIR: cache, SMS_PROVIDER: "console", STAFF_CONTACTS: "", STAFF_PHONE: "", PUBLIC_URL: "", HIDE_LATER: "", AMBULANCE_DEMO: "", TWILIO_SID: "", UPI_ID: "", PAYMENT_DEMO: "" }, stdio: ["ignore", "pipe", "pipe"] });
 let log = ""; srv.stdout.on("data", d => log += d); srv.stderr.on("data", d => log += d);
 for (let i = 0; i < 80; i++) { try { await fetch(B); break; } catch { await new Promise(r => setTimeout(r, 150)); } }
 

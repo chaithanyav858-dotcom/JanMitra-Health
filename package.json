@@ -4,7 +4,10 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test": "node test-safety.js && node test-flow.js"
+    "test": "node test-safety.js && node test-flow.js && node test-llm.js && node test-booking.js && node test-escalation.js && node test-privacy.js && node test-phone.js && node test-rebook.js && node test-setup.js && node test-takeover.js && node test-payment.js && node test-triage.js && node test-voice.js && node test-attend.js && node test-ambulance.js",
+    "evaluate": "node evaluate.js",
+    "evaluate-ai": "node evaluate-ai.js && node evaluate-ai.js --second",
+    "check-setup": "node setup-check.js"
   },
   "dependencies": {
     "dotenv": "^16.4.5",

@@ -34,6 +34,7 @@ async function load(){
     $("info").innerHTML=`<b>${esc(d.name)}</b> <span class="pill">${esc(d.urgency)}</span>${d.handled?' <span class="pill done">handled by staff</span>':""}
       <div><b>Reason:</b> ${esc(d.reason)}</div>
       ${d.landmark?`<div><b>Where (caller said):</b> ${esc(d.landmark)}</div>`:""}
+      ${d.ambulance?`<div>🚑 ${esc(d.ambulance)} <span class="muted">(demo ambulance)</span></div>`:""}
       <div>${d.loc?`📍 Accurate to about ${d.loc.acc} m · updated ${ago(d.loc.ts,d.now)}`:`<span class="muted">📍 Waiting for the caller to share their location…</span>`}</div>`;
     if(d.loc&&typeof L!=="undefined"){
       const ll=[d.loc.lat,d.loc.lng];

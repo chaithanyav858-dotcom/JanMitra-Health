@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Ambulance agency (demo)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<style>
+:root{--bg:#eef2f6;--ink:#17212b;--card:#fff;--line:#c5d0db;--mute:#516170;--hi:#b3261e;--ok:#1a6b45;--btn:#1a6b45}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1319;--ink:#e6edf3;--card:#161f28;--line:#2c3947;--mute:#a2b1bf;--hi:#ff8a7d;--ok:#4ccf90}}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Georgia,serif;padding:16px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px}h1{margin:0;font-size:22px}h2{margin:0 0 8px;font-size:17px}
+.demo{padding:3px 10px;border:1.5px solid var(--hi);border-radius:12px;color:var(--hi);font-size:13px}
+.grid{display:grid;grid-template-columns:minmax(320px,440px) 1fr;gap:14px;align-items:start}@media(max-width:900px){.grid{grid-template-columns:1fr}}
+section{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:12px;min-width:0}
+.req{border:1.5px solid var(--line);border-left:7px solid var(--mute);border-radius:10px;padding:10px 12px;margin-bottom:10px;cursor:pointer;overflow-wrap:anywhere}
+.req.requested{border-left-color:var(--hi)}.req.coming,.req.arrived{border-left-color:var(--ok)}.req.sel{outline:2px solid var(--ink)}.req.over{opacity:.65;cursor:default}
+.state{font-weight:700}.requested .state{color:var(--hi)}.coming .state,.arrived .state{color:var(--ok)}
+.mute{color:var(--mute);font-size:14px}.old{color:var(--hi);font-weight:700}a{color:var(--ok)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}button{min-height:44px;padding:8px 16px;border-radius:12px;border:2px solid var(--btn);background:var(--btn);color:#fff;font:700 16px Georgia,serif;cursor:pointer}
+button.sec{background:none;color:var(--ink);border-color:var(--line)}button:focus-visible,.req:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+#map{height:62vh;min-height:320px;border-radius:10px;border:1.5px solid var(--line)}.pin{font-size:30px;line-height:1}
+</style></head><body>
+<header><h1>🚑 Ambulance agency</h1><span class="demo">Demo: made-up agency and ambulances</span><span class="mute" id="upd"></span><button id="snd" class="sec">🔈 Turn on the alarm sound</button></header>
+<div class="grid">
+<section><h2>Emergency requests <span class="mute" id="count"></span></h2><div id="list" aria-live="polite">Loading…</div></section>
+<section><h2>Live location <span class="mute" id="who"></span></h2><div id="none" class="mute">No live location to show.</div><div id="map" hidden></div><div id="meta" class="mute"></div></section>
+</div>
+<script>
+const $=i=>document.getElementById(i),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const LANG={"en-IN":"English","kn-IN":"Kannada","hi-IN":"Hindi","ta-IN":"Tamil","te-IN":"Telugu","ml-IN":"Malayalam","mr-IN":"Marathi","bn-IN":"Bengali","gu-IN":"Gujarati","pa-IN":"Punjabi"};
+const ago=(ts,now)=>{const x=Math.max(0,Math.round((now-ts)/1000));return x<60?x+" s ago":Math.round(x/60)+" min ago"};
+const maps=l=>`https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lng}`;
+// Alarm for each new request. Browsers allow sound only after a click on the page.
+const seen=new Set();let ac=null,first=true,sel=null,last="";
+$("snd").onclick=()=>{try{ac=ac||new AudioContext();ac.resume();$("snd").textContent="🔊 Alarm sound on";beep()}catch(e){}};
+function beep(){if(!ac)return;[0,.3,.6].forEach((t,i)=>{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=i%2?700:1000;g.gain.value=.3;o.connect(g).connect(ac.destination);o.start(ac.currentTime+t);o.stop(ac.currentTime+t+.25)})}
+function card(r,now){
+  const place=r.active?`${r.landmark?`<div><b>Caller said:</b> ${esc(r.landmark)}</div>`:""}<div>${r.loc?`📍 Live location, within ${r.loc.acc} m · <span class="${now-r.loc.ts>60000?"old":""}">updated ${ago(r.loc.ts,now)}</span> · <a href="${maps(r.loc)}" target="_blank" rel="noopener">Directions</a>`:"📍 Waiting for the live location…"}</div>${r.phone?`<div>📞 <a href="tel:${esc(r.phone)}">${esc(r.phone)}</a> · speaks ${esc(LANG[r.lang]||"unknown language")}</div>`:""}`:"";
+  const b=(k,t,c="")=>`<button class="${c}" data-do="${k}" data-id="${esc(r.id)}">${t}</button>`;
+  const btns=r.state==="requested"?b("accept","Send nearest ambulance")+b("decline","Cannot send","sec"):r.state==="coming"?b("arrived","Reached the patient")+b("decline","Cannot send","sec"):r.state==="arrived"?b("done","Finished"):"";
+  return `<div class="req ${r.state} ${r.active?"":"over"} ${r.id===sel?"sel":""}" ${r.active?`tabindex="0" data-pick="${esc(r.id)}"`:""}><div><b>${esc(r.name)}</b> <span class="mute">asked ${ago(r.at,now)}</span></div><div>${esc(r.problem)}</div><div class="state">${esc(r.state==="requested"?"New request":r.label)}</div>${place}${btns?`<div class="btns">${btns}</div>`:""}</div>`}
+$("list").onclick=async e=>{const b=e.target.closest("[data-do]"),p=e.target.closest("[data-pick]");
+  if(b){if(b.dataset.do==="decline"&&!confirm("Tell the hospital that no ambulance can come?"))return;b.disabled=true;sel=b.dataset.id;
+    try{const r=await (await fetch("/api/ambulance/"+b.dataset.do,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:b.dataset.id})})).json();if(!r.ok)alert("Not done: "+(r.reason||r.error))}catch(x){alert("Not done: the server cannot be reached.")}
+    last="";load()}
+  else if(p&&!e.target.closest("a")){sel=p.dataset.pick;last="";load()}};
+$("list").onkeydown=e=>{if(e.key==="Enter"&&e.target.dataset.pick){sel=e.target.dataset.pick;last="";load()}};
+async function load(){
+  try{const res=await fetch("/api/ambulance/state");if(res.status===401){location.href="/login.html?next=/ambulance.html";return}
+    const d=await res.json(),act=d.requests.filter(r=>r.active),wait=d.requests.filter(r=>r.state==="requested"),fresh=wait.filter(r=>!seen.has(r.id+r.at));
+    fresh.forEach(r=>seen.add(r.id+r.at));if(fresh.length&&!first)[0,1200,2400].forEach(t=>setTimeout(beep,t));first=false;
+    document.title=(wait.length?"🚨 "+wait.length+" new – ":"")+"Ambulance agency (demo)";$("count").textContent=act.length+" active";
+    if(!act.some(r=>r.id===sel))sel=(act.find(r=>r.loc)||act[0])?.id||null;
+    const html=d.requests.map(r=>card(r,d.now)).join("")||'<div class="mute">No requests yet. A HIGH emergency on the hospital line appears here by itself.</div>';
+    if(html!==last&&!document.querySelector("#list button:active")){const f=document.activeElement?.dataset||{},q=f.do?`[data-do="${f.do}"][data-id="${f.id}"]`:f.pick?`[data-pick="${f.pick}"]`:null;last=html;$("list").innerHTML=html;if(q)document.querySelector(q)?.focus()}
+    draw(act.find(r=>r.id===sel));$("upd").textContent=`Logged in as ${d.name} · updated ${new Date().toLocaleTimeString()}`}
+  catch(e){$("upd").textContent="Cannot reach the server. Trying again…"}}
+let map=null,dot,ring,van,line,shown="";
+function draw(r){
+  const ok=r&&r.loc;$("map").hidden=!ok;$("none").hidden=!!ok;$("who").textContent=ok?r.name:"";
+  if(!ok){$("meta").textContent="";shown="";return}
+  $("meta").textContent=r.pos?"The demo ambulance moves by itself, faster than a real one. Arrival time is an estimate.":"";
+  if(typeof L==="undefined"){$("map").hidden=true;$("meta").innerHTML=`The map could not load. <a href="${maps(r.loc)}" target="_blank" rel="noopener">Open in Google Maps</a>`;return}
+  const p=[r.loc.lat,r.loc.lng],v=r.pos&&[r.pos.lat,r.pos.lng],icon=x=>L.divIcon({html:`<div class="pin">${x}</div>`,className:"",iconSize:[32,32]});
+  if(!map){map=L.map("map");L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
+    ring=L.circle(p,{radius:10,color:"#b3261e",weight:1}).addTo(map);dot=L.circleMarker(p,{radius:9,color:"#fff",weight:3,fillColor:"#b3261e",fillOpacity:1}).addTo(map);
+    line=L.polyline([],{color:"#1a6b45",weight:4,dashArray:"8 8"}).addTo(map);van=L.marker(p,{icon:icon("🚑"),zIndexOffset:500})}
+  dot.setLatLng(p);ring.setLatLng(p).setRadius(r.loc.acc||10);
+  if(v){van.setLatLng(v).addTo(map);line.setLatLngs([v,p])}else{van.remove();line.setLatLngs([])}
+  const key=r.id+(v?"v":"");if(key!==shown){shown=key;map.invalidateSize();v?map.fitBounds([v,p],{padding:[50,50],maxZoom:16}):map.setView(p,16)}else if(!map.getBounds().contains(p))map.panTo(p)}
+load();setInterval(load,1500);
+</script></body></html>

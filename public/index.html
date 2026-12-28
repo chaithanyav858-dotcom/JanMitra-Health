@@ -19,7 +19,7 @@ select,input{width:100%;padding:14px;font:19px Georgia,serif;border:1.5px solid 
 .call .setup,.call .pad,.call .row{display:none}.setup,.pad,.row{display:grid}.setup{gap:10px}#live{display:none;flex-direction:column;gap:10px}.call #live{display:flex}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--go)}
 a{color:var(--mute);font-size:13px}#ring{position:fixed;top:0;left:0;right:0;z-index:9;padding:14px;background:var(--go);color:#fff;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}#ring[hidden]{display:none}#ring button{height:44px;padding:0 22px;border-radius:22px;border:0;font:600 16px Georgia,serif}#ans{background:#fff;color:#1f7a4d}#dec{background:var(--end);color:#fff}.demo{display:inline-block;margin:8px 0 0;padding:3px 10px;border:1.5px solid var(--end);border-radius:12px;color:var(--end);font-size:12px}.call.pick .pad{display:grid}
-</style></head><body><div id="ring" hidden><span>📞 <b>JanMitra Health</b> is calling you<br><small id="ringinfo"></small></span><button id="ans">Answer</button><button id="dec">Decline</button></div>
+</style><link rel="stylesheet" href="/later.css"></head><body><div id="ring" hidden><span>📞 <b>JanMitra Health</b> is calling you<br><small id="ringinfo"></small></span><button id="ans">Answer</button><button id="dec">Decline</button></div>
 <main id="app">
 <div><h1>JanMitra Health</h1><p class="sub">Dial 471 to reach the AI hospital receptionist.</p><p class="demo">Demo with synthetic data only.</p></div>
 <div class="setup">
@@ -31,7 +31,7 @@ a{color:var(--mute);font-size:13px}#ring{position:fixed;top:0;left:0;right:0;z-i
 <div class="row"><button id="del" aria-label="Delete">⌫</button><button id="call">Call</button></div>
 <div id="live"><div id="log" aria-live="polite"></div><div id="dbg" class="u"></div><button id="talk">Tap to speak</button><input id="typed" placeholder="Or type your answer, then press Enter"><button id="end">End call</button></div>
 <a href="#" id="rem">Demo: AI calls me now (staff login)</a>
-<a href="#" id="att">Demo: AI asks "Are you coming?" (staff login)</a>
+<a href="#" id="att" class="later">Demo: AI asks "Are you coming?" (staff login)</a>
 </main>
 <script>
 const $=i=>document.getElementById(i);let dial="",sid=null,rec=null,mic=null,playing=false;
@@ -52,7 +52,7 @@ const post=(u,b)=>fetch(u,{method:"POST",headers:{"Content-Type":"application/js
 let geo=null;
 function shareLocation(k){if(geo&&geo.k.id===k.id)return;stopShare();geo={k,pos:null,sent:0};
   if(!navigator.geolocation||!isSecureContext){log("a","📍 Location could not be shared on this connection. Please tell us a nearby landmark.");return}
-  log("a","📍 Sharing your location with hospital staff so they can reach you.");
+  log("a","📍 Sharing your location with hospital staff"+(k.amb?" and the ambulance team":"")+" so they can reach you.");
   const g=geo,send=()=>{if(geo!==g||!g.pos)return;g.sent=Date.now();post("/api/location",{id:k.id,t:k.t,...g.pos}).then(r=>{if(r.stop)stopShare()}).catch(()=>{})};
   g.watch=navigator.geolocation.watchPosition(p=>{g.pos={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy};if(Date.now()-g.sent>4000)send()},
     e=>{if(geo===g&&!g.pos&&!g.err&&(g.err=1))log("a","📍 Location not shared ("+(e.code===1?"permission was not given":"not available")+"). Please tell us a nearby landmark.")},

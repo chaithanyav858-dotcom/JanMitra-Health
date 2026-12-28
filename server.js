@@ -13,6 +13,7 @@ import * as phoneLib from "./phone.js";
 import * as RB from "./rebook.js";
 import * as PAY from "./pay.js";
 import * as AT from "./attend.js";
+import * as AMB from "./ambulance.js";
 import * as tri from "./triage.js";
 import { timesKept, longTimes } from "./say-check.js";
 import { check as safetyCheck } from "./safety.js";
@@ -27,6 +28,7 @@ app.use(express.json({ limit: "15mb" }));
 const staffSessions = new Map(), loginTries = new Map();
 const cookies = req => Object.fromEntries((req.headers.cookie || "").split(/;\s*/).filter(x => x.includes("=")).map(x => { const i = x.indexOf("="); return [x.slice(0, i), decodeURIComponent(x.slice(i + 1))]; }));
 const staffOf = req => { const v = staffSessions.get(cookies(req).jm_staff || ""); return v && v.exp > Date.now() ? v.name : null; };
+const ambSessions = new Map(), ambOf = req => { const v = ambSessions.get(cookies(req).jm_amb || ""); return v && v.exp > Date.now() ? v.name : null; };   // the ambulance agency has its own login: it never opens hospital pages
 const sameText = (a, b) => { const x = createHash("sha256").update(String(a)).digest(), y = createHash("sha256").update(String(b)).digest(); return timingSafeEqual(x, y); };
 const STAFF_PAGES = /^\/(supervisor|doctor|impact|rebook|evaluate)\.html$/;
 app.use((req, res, next) => {                      // staff pages: log in first
@@ -35,25 +37,43 @@ app.use((req, res, next) => {                      // staff pages: log in first
   if (!staffOf(req)) return res.redirect("/login.html?next=" + encodeURIComponent(req.path));
   next();
 });
+app.use((req, res, next) => {                      // the ambulance agency's screen
+  if (req.path !== "/ambulance.html") return next();
+  if (!AMB.enabled() || !process.env.AMBULANCE_PASSWORD) return res.status(503).send("The ambulance page is off: set AMBULANCE_DEMO=1 and AMBULANCE_PASSWORD in .env and restart the server.");
+  if (!ambOf(req)) return res.redirect("/login.html?next=/ambulance.html");
+  next();
+});
+// HIDE_LATER=1 in .env: the app shows only the core call, emergency and takeover features. Nothing is deleted: empty the setting to bring the rest back.
+const HIDE_LATER = process.env.HIDE_LATER === "1";
+if (HIDE_LATER) Object.assign(process.env, { PAYMENT_DEMO: "", UPI_ID: "", ATTENDANCE_CHECK: "off" });
+app.get("/later.css", (_, res) => res.type("text/css").set("Cache-Control", "no-store").send(HIDE_LATER ? ".later{display:none!important}" : ""));
 app.use(express.static("public"));
 const needStaff = (req, res, next) => {
   if (!process.env.STAFF_PASSWORD) return res.status(503).json({ error: "Staff login is not set up: add STAFF_PASSWORD to .env" });
   const n = staffOf(req); if (!n) return res.status(401).json({ error: "Please log in" }); req.staff = n; next();
 };
 app.use(["/api/supervisor", "/api/doctor", "/api/stats", "/api/test-reminders", "/api/test-sms", "/api/staff"], needStaff);
-app.post("/api/login", (req, res) => {
+app.use("/api/ambulance", (req, res, next) => {
+  if (!AMB.enabled() || !process.env.AMBULANCE_PASSWORD) return res.status(503).json({ ok: false, error: "The ambulance page is off." });
+  if (req.path === "/login") return next();
+  const n = ambOf(req); if (!n) return res.status(401).json({ error: "Please log in" }); req.agent = n; next();
+});
+const login = (setting, cookie, store, event) => (req, res) => {
   const ip = req.ip, now = Date.now(), tries = (loginTries.get(ip) || []).filter(x => now - x < 60000);
   if (tries.length >= 5) return res.status(429).json({ ok: false, error: "Too many tries. Wait a minute." });
-  if (!process.env.STAFF_PASSWORD) return res.status(503).json({ ok: false, error: "Staff login is not set up: add STAFF_PASSWORD to .env" });
+  if (!process.env[setting]) return res.status(503).json({ ok: false, error: `Login is not set up: add ${setting} to .env` });
   const name = String(req.body.name || "").trim().slice(0, 40);
-  if (!name || !sameText(req.body.password || "", process.env.STAFF_PASSWORD)) { loginTries.set(ip, [...tries, now]); return res.status(401).json({ ok: false, error: "Wrong name or password." }); }
-  const tok = randomBytes(24).toString("hex"); staffSessions.set(tok, { name, exp: now + 12 * 36e5 });
+  if (!name || !sameText(req.body.password || "", process.env[setting])) { loginTries.set(ip, [...tries, now]); return res.status(401).json({ ok: false, error: "Wrong name or password." }); }
+  const tok = randomBytes(24).toString("hex"); store.set(tok, { name, exp: now + 12 * 36e5 });
   const secure = (req.headers["x-forwarded-proto"] || req.protocol) === "https" ? "; Secure" : "";
-  res.setHeader("Set-Cookie", `jm_staff=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure}`); flow.logGlobal("staff_login", { name });
+  res.setHeader("Set-Cookie", `${cookie}=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure}`); flow.logGlobal(event, { name });
   res.json({ ok: true, name });
-});
+};
+app.post("/api/login", login("STAFF_PASSWORD", "jm_staff", staffSessions, "staff_login"));
+app.post("/api/ambulance/login", login("AMBULANCE_PASSWORD", "jm_amb", ambSessions, "ambulance_login"));
 app.post("/api/logout", (req, res) => { staffSessions.delete(cookies(req).jm_staff || ""); res.setHeader("Set-Cookie", "jm_staff=; Path=/; Max-Age=0"); res.json({ ok: true }); });
 app.get("/api/me", (req, res) => res.json({ name: staffOf(req) }));
+app.get("/api/ambulance/me", (req, res) => res.json({ name: req.agent }));
  
 // ---------- Sarvam ----------
 const H = { "api-subscription-key": KEY, "Content-Type": "application/json" };
@@ -292,19 +312,21 @@ async function sosNow(s, key) {                   // # or the Emergency button, 
 const REPEAT_EN = /^\W*(please\W+)?((can|could) you\W+)?(repeat( that| it| again)?|say (it |that )?again|come again|once more|one more time|again|pardon( me)?|what|sorry|i (did not|didn'?t) (hear|get|understand)( you| that| it)?)\W*(please)?\W*$/i;
 const REPEAT_IN = /^\W*(ಮತ್ತೆ ಹೇಳಿ|ಮತ್ತೊಮ್ಮೆ( ಹೇಳಿ)?|ಇನ್ನೊಮ್ಮೆ( ಹೇಳಿ)?|फिर से( बोलिए| बोलो| कहिए)?|दोबारा( बोलिए| बोलो)?|(phir se|dobara)( boliye| bolo)?)\W*$/i;
 const isRepeat = (...t) => t.some(x => x && (REPEAT_EN.test(x) || REPEAT_IN.test(x)));
+// In an emergency staff must read the emergency first, not the health problem the caller was booking for a minute ago.
+const problemOf = s => s.urgency !== "HIGH" ? s.p.problem || s.reason : s.reason + (s.p.problem ? ` (was calling about: ${s.p.problem})` : "");
 function onEscalated(s) {                        // first escalation of a call: record the handoff and alert on-duty staff
   if (s.state !== "ESCALATED") return;
   if (s.handoff) {                               // already waiting for staff: only a new emergency changes that
     if (s.urgency !== "HIGH" || s.handoff.urgency === "HIGH") return;
-    const { reason, summary, transcript } = flow.handoff(s); Object.assign(s.handoff, { reason, summary, transcript, problem: reason }); esc.upgrade(s.handoff, esc.contacts());
-    db.saveEscalation(s.handoff); flow.logGlobal("escalation_upgraded", { handoff: s.handoff.id, reason }); console.log(`STAFF ALERT raised to HIGH: ${reason}`);
+    const { reason, summary, transcript } = flow.handoff(s); Object.assign(s.handoff, { reason, summary, transcript, problem: problemOf(s) }); esc.upgrade(s.handoff, esc.contacts());
+    db.saveEscalation(s.handoff); flow.logGlobal("escalation_upgraded", { handoff: s.handoff.id, reason }); console.log(`STAFF ALERT raised to HIGH: ${reason}`); ambulanceFor(s.handoff);
     escalateNow(s.handoff).catch(e => console.error("staff alert failed:", e.message)); notifyFamily(s.handoff, s).catch(e => console.error("family alert failed:", e.message)); return;
   }
   const now = Date.now();                        // timing for the impact page: call start -> staff alert, and caller's words -> staff alert
   s.handoff = { ...flow.handoff(s), token: randomBytes(12).toString("hex"), callStart: s.t0, alertSec: Math.round((now - s.t0) / 100) / 10, detectMs: s.reqAt ? now - s.reqAt : null,
-    patient: s.b?.patient?.name || s.p.name || "Unknown", problem: s.p.problem || s.reason, callerEnd: String(s.phone).slice(-4), callback: s.phone, base: s.base }; handoffs.push(s.handoff);
+    patient: s.b?.patient?.name || s.p.name || "Unknown", problem: problemOf(s), callerEnd: String(s.phone).slice(-4), callback: s.phone, base: s.base }; handoffs.push(s.handoff);
   esc.open(s.handoff, esc.contacts());               // staff ladder: first contact (or everyone for HIGH) is alerted at once by escalateNow()
-  db.saveEscalation(s.handoff); console.log(`STAFF ALERT ${s.handoff.urgency}: ${s.handoff.reason}`);
+  db.saveEscalation(s.handoff); console.log(`STAFF ALERT ${s.handoff.urgency}: ${s.handoff.reason}`); ambulanceFor(s.handoff);
   escalateNow(s.handoff).catch(e => console.error("staff alert failed:", e.message));
   if (s.handoff.urgency === "HIGH") notifyFamily(s.handoff, s).catch(e => console.error("family alert failed:", e.message));
 }
@@ -332,7 +354,7 @@ app.post("/api/turn", wrap(async (req, res) => {
   s.base = `${req.headers["x-forwarded-proto"] || req.protocol}://${req.headers.host}`;   // for the tracking link when PUBLIC_URL is not set
   const o = await converse(s, req.body);
   if (o.status) return res.status(o.status).json({ error: o.error });
-  res.json(!o.error && s.handoff && s.urgency === "HIGH" && !s.handoff.handled ? { ...o, share: { id: s.handoff.id, t: s.handoff.token } } : o);
+  const share = !o.error && shareFor(s); res.json(share ? { ...o, share } : o);
 }));
 const HINTS = { attend: "Press 1 for yes, or 2 for no", attendNo: "Press 1 for another day, or 2 to cancel", remindChoice: "Press 1 to confirm, 2 to reschedule, or 3 to cancel", offerChoice: "Press 1 for yes, or 2 for no", payAsk: "Press 1 to pay now by UPI, or 2 to pay at the hospital", confirm: "Press 1 for yes, or 2 for no", rescheduleConfirm: "Press 1 for yes, or 2 for no", cancelConfirm: "Press 1 for yes, or 2 for no" };   // what the page's keypad does at these questions
 async function turnInner(s, body) {
@@ -590,19 +612,23 @@ app.post("/api/supervisor/handback", wrap(async (req, res) => {
 app.get("/api/staff-msgs", (req, res) => {          // the caller's page asks for staff messages (the session id is a secret random value)
   const s = sessions[String(req.query.sid || "")]; if (!s || s.channel === "phone") return res.status(404).end();
   const q = s.staffQ || []; s.staffQ = [];
-  res.json({ takeover: s.takeover?.by || null, urgent: q.some(x => x.urgent), ...(s.handoff && s.urgency === "HIGH" && !s.handoff.handled ? { share: { id: s.handoff.id, t: s.handoff.token } } : {}), clips: q.flatMap(x => x.clips), text: q.map(x => x.text).join(" ") });
+  res.json({ takeover: s.takeover?.by || null, urgent: q.some(x => x.urgent), ...(shareFor(s) ? { share: shareFor(s) } : {}), clips: q.flatMap(x => x.clips), text: q.map(x => x.text).join(" ") });
 });
 
 // ---------- Live location (emergencies only, with the caller's permission) ----------
+function shareFor(s) {                             // tells the caller's page to ask for the location: in a HIGH emergency, or when an ambulance is coming
+  const h = s.handoff; return h && !h.handled && (s.urgency === "HIGH" || AMB.isActive(h)) ? { id: h.id, t: h.token, ...(AMB.enabled() ? { amb: true } : {}) } : null;
+}
 const findTrack = (id, t) => handoffs.find(h => h.id === id && h.token && h.token === t);
 app.post("/api/location", (req, res) => {         // the caller's page sends its position every few seconds
   const h = findTrack(req.body.id, req.body.t); if (!h) return res.status(404).json({ error: "unknown emergency" });
-  if (h.handled || Date.now() - Date.parse(h.ts) > SHARE_MS) return res.json({ stop: true });
+  const coming = AMB.isActive(h), age = Date.now() - Date.parse(h.ts);   // while an ambulance is on its way it still needs the position (at most an hour)
+  if ((h.handled && !coming) || age > (coming ? 2 : 1) * SHARE_MS) return res.json({ stop: true });
   const lat = +req.body.lat, lng = +req.body.lng, acc = Math.round(+req.body.acc || 0);
   if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) return res.status(400).json({ error: "bad position" });
   if (!h.loc) flow.logGlobal("location_shared", { handoff: h.id, acc });
-  h.loc = { lat, lng, acc, ts: Date.now() }; db.saveEscalation(h); res.json({ ok: true });
-  sendMapLink(h).catch(e => console.error("map link SMS failed:", e.message));
+  h.loc = { lat, lng, acc, ts: Date.now() }; AMB.located(h); db.saveEscalation(h); res.json({ ok: true });
+  if (!h.handled) sendMapLink(h).catch(e => console.error("map link SMS failed:", e.message));
 });
 // The caller's position as a Google Maps link, straight to family and staff: opens on any phone, no server link needed.
 // Live: a new link each time the caller moves more than MOVE_M (at most once a minute, MAX_MAP_SMS per emergency), or when a
@@ -627,8 +653,36 @@ async function sendMapLink(h) {
 app.get("/api/track/:id", (req, res) => {          // staff tracking page (secret link from the alert SMS)
   const h = findTrack(req.params.id, req.query.t); if (!h) return res.status(404).json({ error: "This tracking link is not valid." });
   if (Date.now() - Date.parse(h.ts) > TRACK_MS || (h.handledAt && Date.now() - Date.parse(h.handledAt) > 30 * 60000)) return res.status(410).json({ error: "This tracking link has expired." });
-  res.json({ name: h.name, urgency: h.urgency, reason: h.reason, landmark: h.landmark || "", loc: h.loc || null, ts: h.ts, handled: !!h.handled, now: Date.now() });
+  res.json({ name: h.name, urgency: h.urgency, reason: h.reason, landmark: h.landmark || "", loc: h.loc || null, ts: h.ts, handled: !!h.handled, ambulance: AMB.status(h)?.label || "", now: Date.now() });
 });
+
+// ---------- Ambulance agency, demo (ambulance.js): a HIGH emergency and its live location reach the agency's own screen at once ----------
+function ambulanceFor(h) { if (AMB.enabled() && AMB.auto(h)) askAmbulance(h, "automatic"); }
+function askAmbulance(h, by) {
+  const r = AMB.request(h, by); if (!r.ok) return r;
+  db.saveEscalation(h); flow.logGlobal("ambulance_requested", { handoff: h.id, by }); console.log(`AMBULANCE AGENCY (demo): request sent for ${h.id}`); return r;
+}
+async function tellAmbulance(h) {                  // the caller hears it in their language; if the call has ended, one SMS (not for "arrived")
+  const en = AMB.callerText(h); if (!en) return;
+  const s = Object.values(sessions).find(x => x.handoff === h && !x.finished && x.lang && Date.now() - (x.last || 0) < 60000);
+  if (s) {
+    if (h.amb.state === "coming" && !h.loc && !h.landmark) s.step = "landmark";   // the next words are kept as the place
+    const out = await reply(s, en); (s.staffQ ||= []).push(out); tnote(s, "ai", en); db.saveCall(s);
+  } else if (h.callback && h.amb.state !== "arrived") await sendSMS(h.callback, `JanMitra Health: ${await smsText(en, h.lang || "en-IN")}`, null, true);
+}
+const ambulanceAct = (kind, by) => (req, res) => {
+  const h = handoffs.find(x => x.id === req.body.id); if (!h || !AMB.enabled() || (kind !== "request" && !h.amb)) return res.status(404).json({ ok: false, reason: "not found" });
+  const who = req[by], r = kind === "request" ? askAmbulance(h, who) : kind === "accept" ? AMB.accept(h, handoffs) : AMB[kind](h, who);
+  if (r.ok && kind !== "request") { db.saveEscalation(h); flow.logGlobal("ambulance_" + kind, { handoff: h.id, by: who, vehicle: h.amb.vehicle }); tellAmbulance(h).catch(e => console.error("ambulance message failed:", e.message)); }
+  res.json(r);
+};
+app.get("/api/ambulance/state", (req, res) => {
+  const now = Date.now(), list = handoffs.filter(h => h.amb && now - h.amb.at < 24 * 36e5).reverse();
+  res.json({ now, name: req.agent, requests: [...list.filter(AMB.isActive), ...list.filter(h => !AMB.isActive(h)).slice(0, 8)].map(h => AMB.view(h, now)) });
+});
+for (const k of ["accept", "decline", "arrived", "done"]) app.post("/api/ambulance/" + k, ambulanceAct(k, "agent"));
+app.post("/api/supervisor/ambulance/request", ambulanceAct("request", "staff"));
+app.post("/api/supervisor/ambulance/cancel", ambulanceAct("cancel", "staff"));
 
 async function finishCall(s) {                  // sends the summary SMS ONCE and saves the call; safe to call repeatedly
   if (s.finished) return; s.finished = true;
@@ -701,7 +755,7 @@ app.post("/api/outbound/decline", (req, res) => { const c = outbound.find(o => o
 // ---------- Supervisor dashboard API ----------
 app.get("/api/supervisor/state", (_, res) => {
   const now = Date.now(), live = Object.values(sessions).map(x => ({ id: x.id, name: x.p.name || "(identifying)", lang: x.lang, state: x.state, step: x.step, urgency: x.urgency || "", started: x.t0, last: x.last || x.t0, live: !x.finished && now - (x.last || x.t0) < 120000, dir: x.dir || "inbound", channel: x.channel || "web", takeover: x.takeover?.by || null, phone: String(x.phone).slice(-4), transcript: (x.transcript || []).slice(-30) }));   // live transcript, in English
-  res.json({ now, calls: [...live, ...db.recentCalls(40).filter(c => !sessions[c.id])], escalations: [...handoffs].reverse().map(h => ({ ...h, esc: h.esc ? { round: h.esc.round, sent: h.esc.sent.slice(-6) } : null, status: esc.status(h, now), card: esc.card(h) })), audit: flow.audit.slice(-200).reverse(), messages: db.recentMessages(30) });
+  res.json({ now, ambulance: AMB.enabled(), calls: [...live, ...db.recentCalls(40).filter(c => !sessions[c.id])], escalations: [...handoffs].reverse().map(h => ({ ...h, esc: h.esc ? { round: h.esc.round, sent: h.esc.sent.slice(-6) } : null, status: esc.status(h, now), card: esc.card(h), ambulance: AMB.enabled() ? AMB.status(h, now) || { state: "none" } : null })), audit: flow.audit.slice(-200).reverse(), messages: db.recentMessages(30) });
 });
 // ---------- Payment (pay.js): the caller said "pay now" -> UPI details by SMS. Staff check the money and mark it paid. ----------
 async function sendPayment(s, token) {

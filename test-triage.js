@@ -44,7 +44,7 @@ const fake = createServer((req, res) => { let body = ""; req.on("data", d => bod
   res.statusCode = 404; res.end("{}"); }); }).listen(0);
 await new Promise(r => fake.on("listening", r));
 const F = `http://localhost:${fake.address().port}`, PORT = 5100 + Math.floor(Math.random() * 800), B = `http://localhost:${PORT}`, cache = mkdtempSync(join(tmpdir(), "jm-cache-"));
-const srv = spawn(process.execPath, ["server.js"], { env: { ...process.env, PORT: String(PORT), STAFF_PASSWORD: "pw", SARVAM_API_KEY: "fake", LLM_UNDERSTANDING: "", SARVAM_API_URL: F, SARVAM_LLM_URL: F + "/chat", CACHE_DIR: cache, SMS_PROVIDER: "console", STAFF_CONTACTS: "Asha:9811111111,Ravi:9822222222", STAFF_PHONE: "", PUBLIC_URL: "", TWILIO_SID: "", UPI_ID: "", PAYMENT_DEMO: "" }, stdio: ["ignore", "pipe", "pipe"] });
+const srv = spawn(process.execPath, ["server.js"], { env: { ...process.env, PORT: String(PORT), HIDE_LATER: "", AMBULANCE_DEMO: "", STAFF_PASSWORD: "pw", SARVAM_API_KEY: "fake", LLM_UNDERSTANDING: "", SARVAM_API_URL: F, SARVAM_LLM_URL: F + "/chat", CACHE_DIR: cache, SMS_PROVIDER: "console", STAFF_CONTACTS: "Asha:9811111111,Ravi:9822222222", STAFF_PHONE: "", PUBLIC_URL: "", TWILIO_SID: "", UPI_ID: "", PAYMENT_DEMO: "" }, stdio: ["ignore", "pipe", "pipe"] });
 let log = "", cookie = ""; srv.stdout.on("data", d => log += d); srv.stderr.on("data", d => log += d);
 for (let i = 0; i < 80; i++) { try { await fetch(B); break; } catch { await wait(150); } }
 const post = async (u, b) => { const r = await fetch(B + u, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify(b) }); const c = r.headers.get("set-cookie"); if (c) cookie = c.split(";")[0]; return r.json(); };

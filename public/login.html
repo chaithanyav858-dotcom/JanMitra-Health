@@ -10,13 +10,14 @@ h1{margin:0 0 4px;font-size:22px}label{display:flex;flex-direction:column;gap:4p
 input{padding:12px;font:17px Georgia,serif;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
 button{padding:14px;border:0;border-radius:12px;background:var(--ok);color:#fff;font:700 18px Georgia,serif;cursor:pointer}#err{color:var(--hi);min-height:1.2em}
 </style></head><body><main>
-<form id="f"><h1>Staff login</h1><div style="color:var(--mute);font-size:14px">Supervisor, doctor's list and impact pages</div>
+<form id="f"><h1 id="h">Staff login</h1><div id="sub" style="color:var(--mute);font-size:14px">Supervisor, doctor's list and impact pages</div>
 <label>Your name<input id="name" autocomplete="name" required></label>
 <label>Password<input id="pw" type="password" autocomplete="current-password" required></label>
 <button>Log in</button><div id="err" role="alert"></div></form>
 </main><script>
 const next=new URLSearchParams(location.search).get("next")||"/supervisor.html";
+const amb=next==="/ambulance.html";if(amb){document.getElementById("h").textContent="Ambulance agency login";document.getElementById("sub").textContent="Demo agency. No real ambulance service."}
 document.getElementById("f").onsubmit=async e=>{e.preventDefault();
-  const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:document.getElementById("name").value,password:document.getElementById("pw").value})});
+  const r=await fetch(amb?"/api/ambulance/login":"/api/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:document.getElementById("name").value,password:document.getElementById("pw").value})});
   const j=await r.json().catch(()=>({}));if(j.ok)location.href=/^\/[a-z]+\.html$/.test(next)?next:"/supervisor.html";else document.getElementById("err").textContent=j.error||"Could not log in."};
 </script></body></html>

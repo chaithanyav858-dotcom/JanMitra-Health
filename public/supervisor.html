@@ -30,8 +30,9 @@ button.sec{background:none;color:var(--ok);border:1.5px solid var(--ok)}
 .msg.staff{align-self:flex-end;background:color-mix(in srgb,var(--hi) 14%,transparent)}
 #tk{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}#tk input{flex:1;min-width:220px;padding:7px 10px;font:14px Georgia,serif;border:1.5px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
 button.rec{background:var(--hi)}
-</style></head><body>
-<header><h1>JanMitra Health – Supervisor</h1><span class="demo">Demo with synthetic data only</span><a href="doctor.html" target="_blank" rel="noopener">Doctor's list ↗</a><a href="impact.html" target="_blank" rel="noopener">Impact ↗</a><a href="rebook.html">Doctor unavailable &amp; waitlist</a><a href="evaluate.html">Evaluation</a><span class="mono" id="upd"></span><span class="callme"><input id="cmPhone" inputmode="tel" placeholder="Your phone" aria-label="Your phone number"><button id="cmBtn" title="Twilio rings this phone and the AI receptionist answers">📞 Call me</button><span id="cmMsg" class="muted"></span></span><button id="logout">Log out</button><button id="snd">🔈 Click to turn on the alarm sound</button></header>
+.amb{margin:6px 0;padding:4px 8px;border-radius:8px;background:color-mix(in srgb,var(--ok) 14%,transparent)}.amb.warn{background:color-mix(in srgb,var(--hi) 18%,transparent)}.amb button{padding:3px 10px;font-size:13px;margin-left:6px}
+</style><link rel="stylesheet" href="/later.css"></head><body>
+<header><h1>JanMitra Health – Supervisor</h1><span class="demo">Demo with synthetic data only</span><a href="doctor.html" target="_blank" rel="noopener">Doctor's list ↗</a><a id="ambLink" href="ambulance.html" target="_blank" rel="noopener" hidden>🚑 Ambulance agency (demo) ↗</a><a class="later" href="impact.html" target="_blank" rel="noopener">Impact ↗</a><a class="later" href="rebook.html">Doctor unavailable &amp; waitlist</a><a class="later" href="evaluate.html">Evaluation</a><span class="mono" id="upd"></span><span class="callme later"><input id="cmPhone" inputmode="tel" placeholder="Your phone" aria-label="Your phone number"><button id="cmBtn" title="Twilio rings this phone and the AI receptionist answers">📞 Call me</button><span id="cmMsg" class="muted"></span></span><button id="logout">Log out</button><button id="snd">🔈 Click to turn on the alarm sound</button></header>
 <div class="grid">
 <section><h2>Live calls <span class="mono">click a call to see the conversation</span></h2><div class="list"><table><thead><tr><th>Caller</th><th>Language</th><th>State</th><th>Urgency</th><th>Status</th></tr></thead><tbody id="calls"></tbody></table></div></section>
 <section><h2>Escalation queue <span class="mono" id="ecount"></span></h2><div class="list" id="esc"></div></section>
@@ -57,9 +58,10 @@ async function load(){
   drawConv(d.calls);
   $("calls").innerHTML=d.calls.map(c=>`<tr class="${c.id===selCall?"sel":""}" onclick="pickCall('${esc(c.id)}')"><td>${esc(c.name)}${c.dir==="outbound"?' <span class="pill">outbound reminder</span>':""}${c.channel==="phone"?' <span class="pill">📞 phone</span>':""} <span class="mono">…${esc(c.phone)}</span></td><td>${esc(LANG[c.lang]||"choosing")}</td><td>${esc(c.state)}</td><td>${c.urgency?`<span class="pill ${c.urgency}">${c.urgency}</span>`:""}</td><td>${c.live?'<span class="pill live">live</span>':'<span class="muted">ended</span>'}</td></tr>`).join("")||'<tr><td colspan="5" class="muted">No calls yet</td></tr>';
   const open=d.escalations.filter(e=>!e.handled).length;$("ecount").textContent=open+" open";
-  $("esc").innerHTML=d.escalations.map(e=>`<div class="esc ${e.urgency} ${e.handled?"done":""}"><b>${esc(e.name)}</b> <span class="pill ${e.urgency}">${e.urgency}</span> <span class="muted">${esc(LANG[e.lang]||"")} · ${tm(e.ts)}${e.alertSec!=null?` · staff alerted ${e.alertSec} s after the call began`:""}</span><div><b>Reason:</b> ${esc(e.reason)}</div>${locLine(e,d.now)}${stCard(e)}<details><summary class="muted">Summary and transcript</summary><pre>${esc(e.summary)}</pre>${(e.transcript||[]).map(t=>`<div class="mono">${esc(t.who)}: ${esc(t.text)}</div>`).join("")}</details>${actions(e)}</div>`).join("")||'<div class="muted">No escalations</div>';
+  $("esc").innerHTML=d.escalations.map(e=>`<div class="esc ${e.urgency} ${e.handled?"done":""}"><b>${esc(e.name)}</b> <span class="pill ${e.urgency}">${e.urgency}</span> <span class="muted">${esc(LANG[e.lang]||"")} · ${tm(e.ts)}${e.alertSec!=null?` · staff alerted ${e.alertSec} s after the call began`:""}</span><div><b>Reason:</b> ${esc(e.reason)}</div>${locLine(e,d.now)}${ambLine(e)}${stCard(e)}<details><summary class="muted">Summary and transcript</summary><pre>${esc(e.summary)}</pre>${(e.transcript||[]).map(t=>`<div class="mono">${esc(t.who)}: ${esc(t.text)}</div>`).join("")}</details>${actions(e)}</div>`).join("")||'<div class="muted">No escalations</div>';
   $("msgs").innerHTML=(d.messages||[]).map(m=>`<tr><td class="mono">${tm(m.ts)}</td><td class="mono">${esc(m.to)}</td><td><span class="pill ${m.status==="failed"?"HIGH":m.status==="sent"?"live":""}">${esc(m.status)}</span>${m.detail?`<div class="mono">${esc(m.detail)}</div>`:""}</td><td>${esc(m.body)}</td></tr>`).join("")||'<tr><td colspan="4" class="muted">No messages yet</td></tr>';
   $("audit").innerHTML=d.audit.map(a=>`<tr><td class="mono">${tm(a.ts)}</td><td>${esc(a.name||a.call)}</td><td>${esc(a.type)}</td><td class="mono">${esc(JSON.stringify(a.detail))}</td></tr>`).join("");
+  $("ambLink").hidden=!d.ambulance;
   drawMap(d.escalations,d.now);
   $("upd").textContent="updated "+new Date().toLocaleTimeString()}catch(e){$("upd").textContent="server not reachable"}
 }
@@ -71,7 +73,11 @@ function locLine(e,now){let h=e.family?`<div>👪 Family informed by SMS (${esc(
   if(e.loc)h+=`<div>📍 ±${e.loc.acc} m · updated ${ago(e.loc.ts,now)} · <a href="#" onclick="pick('${e.id}');return false">Show on map</a> · <a href="${dir(e.loc)}" target="_blank" rel="noopener">Directions</a>${e.token?` · <a href="track.html?id=${e.id}&t=${e.token}" target="_blank" rel="noopener">Staff link</a>`:""}</div>`;
   else if(e.urgency==="HIGH"&&!e.handled)h+=`<div class="muted">📍 Waiting for the caller's location…</div>`;
   return h}
-let map=null,dot=null,ring=null,sel=null,shown=null;
+function ambLine(e){const a=e.ambulance;if(!a)return "";
+  const ask=`<button class="sec" onclick="act('ambulance/request','${e.id}')">Send ambulance</button>`;
+  if(a.state==="none")return e.handled?"":`<div class="amb">🚑 No ambulance requested ${ask}</div>`;
+  return `<div class="amb ${a.warn?"warn":""}">🚑 <b>${esc(a.label)}</b>${a.state==="requested"||a.state==="coming"?`<button class="sec" onclick="if(confirm('Cancel the ambulance?'))act('ambulance/cancel','${e.id}')">Cancel ambulance</button>`:!e.handled&&(a.state==="cancelled"||a.state==="declined")?ask:""}</div>`}
+let map=null,dot=null,ring=null,sel=null,shown=null,van=null;
 function pick(id){sel=id;load()}
 function drawMap(list,now){
   const open=list.filter(e=>e.loc&&!e.handled),e=open.find(x=>x.id===sel)||open[0];   // newest open emergency with a location, unless one was picked
@@ -80,9 +86,10 @@ function drawMap(list,now){
   if(!map){map=L.map("map");L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
     ring=L.circle(ll,{radius:10,color:"#c0392b",weight:1}).addTo(map);dot=L.circleMarker(ll,{radius:9,color:"#fff",weight:3,fillColor:"#c0392b",fillOpacity:1}).addTo(map)}
   dot.setLatLng(ll);ring.setLatLng(ll).setRadius(e.loc.acc||10);
+  const vp=e.ambulance?.pos;if(vp){if(!van)van=L.marker([vp.lat,vp.lng],{icon:L.divIcon({html:'<div style="font-size:26px;line-height:1">🚑</div>',className:"",iconSize:[30,30]}),zIndexOffset:500}).addTo(map);van.setLatLng([vp.lat,vp.lng])}else if(van){van.remove();van=null}
   if(shown!==e.id){shown=e.id;map.invalidateSize();map.setView(ll,16)}else if(!map.getBounds().contains(ll))map.panTo(ll);
   $("mapinfo").textContent=`${e.name} · ±${e.loc.acc} m · updated ${ago(e.loc.ts,now)}`;
-  $("mapmeta").innerHTML=`${e.landmark?`<b>Where (caller said):</b> ${esc(e.landmark)} · `:""}<a href="${dir(e.loc)}" target="_blank" rel="noopener">Get directions</a>`}
+  $("mapmeta").innerHTML=`${e.landmark?`<b>Where (caller said):</b> ${esc(e.landmark)} · `:""}<a href="${dir(e.loc)}" target="_blank" rel="noopener">Get directions</a>${e.ambulance?.pos?' · <span class="muted">🚑 demo ambulance: it moves by itself, faster than real</span>':""}`}
 // Conversation of the selected call (or the newest live one), in English: the patient's words are shown as translated.
 let selCall=null,lastConv="";
 function pickCall(id){selCall=id;lastConv="";load()}
