@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JanMitra Health – Doctor unavailable &amp; waitlist</title>
+<style>
+:root{--bg:#f3efe6;--ink:#1d2a24;--card:#fffdf8;--line:#cfc7b4;--mute:#6b7469;--hi:#c0392b;--med:#b9770e;--ok:#1f7a4d}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1512;--ink:#e8efe9;--card:#17211c;--line:#2b3a32;--mute:#8a9a8f;--hi:#e5584a;--med:#e0a030;--ok:#3fbf81}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px Georgia,serif;padding:16px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px}h1{margin:0;font-size:22px}a{color:var(--ok)}
+.demo{padding:3px 10px;border:1.5px solid var(--hi);border-radius:12px;color:var(--hi);font-size:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:900px){.grid{grid-template-columns:1fr}}
+section{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:12px;min-width:0}.wide{grid-column:1/-1}
+h2{margin:0 0 8px;font-size:16px}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:5px 6px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mute);font-weight:600}
+button{padding:7px 14px;border-radius:16px;border:0;background:var(--ok);color:#fff;font:600 14px Georgia,serif;cursor:pointer}button.sec{background:none;color:var(--ok);border:1.5px solid var(--ok)}button.warn{background:var(--hi)}
+select,input{padding:6px 8px;font:14px Georgia,serif;border:1.5px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+form{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.muted{color:var(--mute)}.mono{font:12px ui-monospace,Menlo,monospace;color:var(--mute)}
+.pill{padding:1px 8px;border-radius:10px;border:1.5px solid var(--mute);font-size:12px;white-space:nowrap}
+.rebooked,.booked,.staff_done{color:var(--ok);border-color:var(--ok)}.calling,.talking,.offered,.queued{color:var(--med);border-color:var(--med)}.follow_up{color:var(--hi);border-color:var(--hi)}
+.bar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--line);margin:6px 0 10px;gap:2px}.bar span{display:block}
+#confirmBox{margin-top:10px;padding:10px;border:1.5px dashed var(--hi);border-radius:10px;display:none}
+</style></head><body>
+<header><h1>Doctor unavailable &amp; waitlist</h1><span class="demo">Demo with synthetic data only</span><a href="supervisor.html">← Supervisor</a><span class="mono" id="upd"></span></header>
+<div class="grid">
+<section class="wide"><h2>1. A doctor cannot come</h2>
+  <form id="pf" onsubmit="return false"><label>Doctor <select id="doc"></select></label><label>Date <input type="date" id="date" required></label><button id="prev" class="sec">Show affected patients</button></form>
+  <div id="confirmBox"></div>
+</section>
+<section class="wide"><h2>2. Live progress</h2><div id="jobs" class="muted">No rebooking yet.</div></section>
+<section><h2>Staff follow-up list</h2><div id="fu" class="muted">Nobody to follow up.</div></section>
+<section><h2>Smart waitlist</h2>
+  <form id="wf" onsubmit="return false"><input id="wn" placeholder="Patient name" aria-label="Patient name"><input id="wp" inputmode="tel" placeholder="Phone" aria-label="Phone"><select id="wd" aria-label="Doctor or department"></select><button id="wadd" class="sec">Add to waitlist</button><span id="wmsg" class="muted"></span></form>
+  <p class="muted" style="font-size:13px">When a booked slot frees up, the next matching patient is called and the slot is held for them for 10 minutes, then offered to the next one.</p>
+  <div id="wl"></div>
+</section>
+</div>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const LABEL={queued:"waiting to call",calling:"ringing",talking:"on the call",rebooked:"rebooked",follow_up:"staff follow-up",staff_done:"handled by staff",waiting:"waiting",offered:"slot held",booked:"booked"};
+const pill=s=>`<span class="pill ${esc(s)}">${esc(LABEL[s]||s)}</span>`;
+const api=async(u,o)=>{const r=await fetch(u,o);if(r.status===401)location.href="/login.html?next=/rebook.html";return r.json()};
+const post=(u,b)=>api(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
+let filled=false;
+function fill(docs){if(filled)return;filled=true;$("doc").innerHTML=docs.map(d=>`<option value="${esc(d.id)}">${esc(d.name)} – ${esc(d.dept)}</option>`).join("");
+  const depts=[...new Set(docs.map(d=>d.dept))];$("wd").innerHTML=docs.map(d=>`<option value="d:${esc(d.id)}">${esc(d.name)}</option>`).join("")+depts.map(x=>`<option value="t:${esc(x)}">Any doctor – ${esc(x)}</option>`).join("");
+  const t=new Date();t.setDate(t.getDate()+1);$("date").value=t.toISOString().slice(0,10)}
+$("prev").onclick=async()=>{const b=$("confirmBox"),p=await api(`/api/staff/rebook/preview?doctorId=${encodeURIComponent($("doc").value)}&date=${encodeURIComponent($("date").value)}`);b.style.display="block";
+  if(!p.ok){b.innerHTML=esc(p.reason);return}
+  if(p.started){b.innerHTML=`Rebooking for ${esc(p.doctor)} on ${esc(p.dateText)} has already started. See the progress below.`;return}
+  b.innerHTML=`<b>${esc(p.doctor)}</b> on <b>${esc(p.dateText)}</b>: ${p.patients.length} booked patient${p.patients.length===1?"":"s"}.`+(p.patients.length?`<ul>${p.patients.map(x=>`<li>${esc(x.time)} – ${esc(x.name)} <span class="mono">${esc(x.phone)}</span></li>`).join("")}</ul>`:"<p>Nobody to call. Confirming still blocks new bookings for that day.</p>")+
+  `<button class="warn" id="go">Confirm: mark unavailable and call ${p.patients.length} patient${p.patients.length===1?"":"s"}</button> <button class="sec" id="no">Cancel</button>`;
+  $("no").onclick=()=>{b.style.display="none"};
+  $("go").onclick=async()=>{$("go").disabled=true;const r=await post("/api/staff/rebook",{doctorId:$("doc").value,date:$("date").value,confirm:true});b.innerHTML=r.ok?"Started. Patients are being called now.":"Not done: "+esc(r.reason);load()}};
+$("wadd").onclick=async()=>{const v=$("wd").value,r=await post("/api/staff/waitlist",{name:$("wn").value,phone:$("wp").value,...(v.startsWith("d:")?{doctorId:v.slice(2)}:{dept:v.slice(2)})});$("wmsg").textContent=r.ok?"Added":"Not done: "+r.reason;if(r.ok){$("wn").value=$("wp").value=""}load()};
+async function done(ref){await post("/api/staff/followup/done",{ref});load()}
+function bar(c){const t=c.total||1,seg=(n,col)=>n?`<span style="width:${n/t*100}%;background:var(${col})" title="${n}"></span>`:"";return `<div class="bar" role="img" aria-label="${c.rebooked} rebooked, ${c.inProgress} in progress, ${c.followUp} follow-up of ${c.total}">${seg(c.rebooked+c.staffDone,"--ok")}${seg(c.inProgress,"--med")}${seg(c.followUp,"--hi")}</div>`}
+async function load(){const d=await api("/api/staff/rebook");fill(d.doctors);$("upd").textContent="Updated "+new Date().toLocaleTimeString();
+  $("jobs").innerHTML=d.jobs.length?d.jobs.map(j=>`<div style="margin-bottom:14px"><b>${esc(j.doctor)}</b>, ${esc(j.dateText)} <span class="muted">(started by ${esc(j.by)})</span><div>${j.counts.rebooked} rebooked · ${j.counts.inProgress} in progress · ${j.counts.followUp} need staff · ${j.counts.total} total</div>${bar(j.counts)}
+    <table><tr><th>Patient</th><th>Was</th><th>Status</th><th>Offered / new time</th><th>Last step</th></tr>${j.items.map(i=>`<tr><td>${esc(i.name)} <span class="mono">${esc(i.phone)}</span></td><td>${esc(i.oldTime)}</td><td>${pill(i.status)}</td><td>${esc(i.offer)}</td><td class="muted">${esc(i.last)}</td></tr>`).join("")||'<tr><td colspan="5" class="muted">No booked patients</td></tr>'}</table></div>`).join(""):'No rebooking yet.';
+  $("fu").innerHTML=d.followUps.length?`<table><tr><th>Patient</th><th>Why</th><th></th></tr>${d.followUps.map(i=>`<tr><td>${esc(i.name)} <span class="mono">${esc(i.phone)}</span><br><span class="muted">appt ${esc(i.appt)}, was ${esc(i.oldTime)}</span></td><td>${esc(i.reason)}</td><td><button class="sec" onclick="done('${esc(i.ref)}')">Done</button></td></tr>`).join("")}</table>`:"Nobody to follow up.";
+  $("wl").innerHTML=d.waitlist.length?`<table><tr><th>Patient</th><th>Wants</th><th>Status</th><th>Offer</th></tr>${d.waitlist.map(w=>`<tr><td>${esc(w.name)} <span class="mono">${esc(w.phone)}</span></td><td>${esc(w.want)}</td><td>${pill(w.status)}</td><td>${esc(w.offer)}${w.left!=null?` <span class="muted">(${Math.floor(w.left/60)}:${String(w.left%60).padStart(2,"0")} left)</span>`:""}</td></tr>`).join("")}</table>`:'<p class="muted">Nobody on the waitlist.</p>'}
+load();setInterval(load,2000);
+</script></body></html>
