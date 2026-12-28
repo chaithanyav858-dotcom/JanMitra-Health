@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JanMitra Health – Impact</title>
+<style>
+:root{--bg:#f3efe6;--ink:#1d2a24;--card:#fffdf8;--line:#cfc7b4;--mute:#4f574d;--hi:#c0392b;--ok:#1f7a4d;--bar:#1f7a4d;--track:#e6e0d2}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1512;--ink:#e8efe9;--card:#17211c;--line:#2b3a32;--mute:#a9b8ad;--hi:#e5584a;--ok:#3fbf81;--bar:#3fbf81;--track:#22302a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px Georgia,serif}
+main{max-width:1040px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:16px}
+header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:baseline;justify-content:space-between}h1{margin:0;font-size:26px}
+.muted{color:var(--mute)}a{color:var(--ok)}
+section{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:16px;min-width:0}
+h2{margin:0 0 12px;font-size:17px}
+.hero{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:baseline}
+.hero .big{font-size:64px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+.hero .big small{font-size:28px;font-weight:400}
+.hero p{margin:4px 0 0;max-width:520px;line-height:1.45}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.tile{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:14px}
+.tile .v{font-size:36px;font-weight:700;font-variant-numeric:tabular-nums}.tile .l{font-size:15px}.tile .s{font-size:13px;color:var(--mute);margin-top:2px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:760px){.two{grid-template-columns:1fr}.hero .big{font-size:52px}}
+.row{display:grid;grid-template-columns:110px 1fr 40px;gap:10px;align-items:center;margin:7px 0}
+.row .name{font-size:15px}.row .n{text-align:right;font-variant-numeric:tabular-nums;font-weight:700}
+.track{height:16px;background:var(--track);border-radius:4px}.fill{height:16px;background:var(--bar);border-radius:0 4px 4px 0;min-width:3px}
+table{width:100%;border-collapse:collapse;font-size:15px}th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mute);font-weight:600}
+td.num{text-align:right;font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap}
+.pill{padding:1px 8px;border-radius:10px;border:1.5px solid var(--mute);font-size:12px;white-space:nowrap}.HIGH{color:var(--hi);border-color:var(--hi)}
+.ok{color:var(--ok)}
+</style></head><body>
+<main>
+<header><div><h1>JanMitra Health – Impact</h1><div class="muted">What the AI receptionist has done · counted live from the hospital database · demo with synthetic data</div></div>
+<div class="muted"><a href="supervisor.html">Supervisor</a> · <a href="doctor.html">Doctor's list</a> · <span id="upd"></span></div></header>
+
+<section class="hero" aria-live="polite">
+  <div class="big" id="alert">–</div>
+  <div><h2 style="margin:0">Average time from call start to staff alert</h2>
+  <p class="muted" id="alertsub">No emergencies yet. Call and say "chest pain", press 1, or press # at any moment.</p></div>
+</section>
+
+<div class="tiles" id="tiles"></div>
+
+<div class="two">
+  <section><h2>Languages callers spoke</h2><div id="langs"></div></section>
+  <section><h2>Bookings by department</h2><div id="depts"></div></section>
+</div>
+
+<section><h2>Recent emergencies and escalations</h2>
+<table><thead><tr><th>When</th><th>Reason</th><th>Language</th><th style="text-align:right">Staff alerted after</th><th>Follow-through</th></tr></thead><tbody id="recent"></tbody></table></section>
+</main>
+<script>
+const $=i=>document.getElementById(i),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const LANG={"en-IN":"English","kn-IN":"Kannada","hi-IN":"Hindi","ta-IN":"Tamil","te-IN":"Telugu","ml-IN":"Malayalam","mr-IN":"Marathi","bn-IN":"Bengali","gu-IN":"Gujarati","pa-IN":"Punjabi",none:"Not chosen"};
+const tm=t=>new Date(t).toLocaleString([], {day:"numeric",month:"short",hour:"numeric",minute:"2-digit"});
+const s1=x=>x==null?"–":(x<10?x.toFixed(1):Math.round(x))+" s";
+const tile=(v,l,s="")=>`<div class="tile"><div class="v">${v}</div><div class="l">${l}</div>${s?`<div class="s">${s}</div>`:""}</div>`;
+function bars(obj,label){
+  const e=Object.entries(obj).sort((a,b)=>b[1]-a[1]);if(!e.length)return'<div class="muted">Nothing yet.</div>';
+  const max=e[0][1];
+  return e.map(([k,n])=>`<div class="row" title="${esc(label(k))}: ${n}"><div class="name">${esc(label(k))}</div><div class="track"><div class="fill" style="width:${n/max*100}%"></div></div><div class="n">${n}</div></div>`).join("")}
+async function load(){
+  try{const d=await (await fetch("/api/stats")).json(),b=d.bookings;
+    $("alert").innerHTML=d.avgAlertSec==null?"–":`${d.avgAlertSec<10?d.avgAlertSec.toFixed(1):Math.round(d.avgAlertSec)}<small> seconds</small>`;
+    if(d.avgAlertSec!=null)$("alertsub").textContent=`Across ${d.escalations} escalation${d.escalations===1?"":"s"}, including the menu. Fastest: ${s1(d.fastestAlertSec)}.`+(d.avgDetectMs!=null?` Once the caller's words reach the server, staff are alerted in ${(d.avgDetectMs/1000).toFixed(1)} s on average.`:"");
+    const langN=Object.keys(d.langs).filter(k=>k!=="none").length;
+    $("tiles").innerHTML=[
+      tile(d.calls,"Calls answered",`${d.callsToday} today`),
+      tile(langN,"Languages spoken","no language menu needed"),
+      tile(d.emergencies,"Emergencies detected",`${d.escalations} escalations in all`),
+      tile(d.handled,"Taken over by staff",d.avgTakeoverSec!=null?`in ${s1(d.avgTakeoverSec)} on average`:""),
+      tile(d.families,"Families informed","by SMS, with live location"),
+      tile(b.made,"Bookings made",`${b.newPatients} new patients · ${b.cancelled} cancelled`),
+      tile(d.sms,"SMS sent","reminders, alerts, summaries")].join("");
+    $("langs").innerHTML=bars(d.langs,k=>LANG[k]||k);
+    $("depts").innerHTML=bars(b.dept,k=>k);
+    $("recent").innerHTML=d.recent.map(r=>`<tr><td class="muted">${tm(r.ts)}</td><td>${r.urgency==="HIGH"?'<span class="pill HIGH">HIGH</span> ':""}${esc(r.reason)}</td><td>${esc(LANG[r.lang]||r.lang||"")}</td><td class="num">${s1(r.alertSec)}</td><td>${[r.handled?'<span class="ok">✓ staff took over</span>':'<span class="muted">waiting for staff</span>',r.family?"family informed":"",r.located?"location shared":""].filter(Boolean).join(" · ")}</td></tr>`).join("")||'<tr><td colspan="5" class="muted">No emergencies yet.</td></tr>';
+    $("upd").textContent="Updated "+new Date().toLocaleTimeString()}
+  catch(e){$("upd").textContent="Server not reachable"}}
+load();setInterval(load,5000);
+</script></body></html>

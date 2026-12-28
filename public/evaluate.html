@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JanMitra Health – Evaluation</title>
+<style>
+:root{--bg:#f3efe6;--ink:#1d2a24;--card:#fffdf8;--line:#cfc7b4;--mute:#6b7469;--hi:#c0392b;--ok:#1f7a4d}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1512;--ink:#e8efe9;--card:#17211c;--line:#2b3a32;--mute:#8a9a8f;--hi:#e5584a;--ok:#3fbf81}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px Georgia,serif;padding:16px}a{color:var(--ok)}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px}h1{margin:0;font-size:22px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:14px}
+.tile,section{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:12px}
+.tile b{display:block;font-size:30px;margin:4px 0}.tile small,.muted{color:var(--mute)}.bad{color:var(--hi)}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:5px 6px;border-bottom:1px solid var(--line)}th{color:var(--mute);font-weight:600}
+.pill{padding:1px 8px;border-radius:10px;border:1.5px solid var(--mute);font-size:12px}.yes{color:var(--ok);border-color:var(--ok)}.no{color:var(--hi);border-color:var(--hi)}
+section{margin-bottom:14px}pre{white-space:pre-wrap;font:12px ui-monospace,Menlo,monospace;color:var(--mute)}
+</style></head><body>
+<header><h1>Evaluation: scripted calls</h1><a href="supervisor.html">← Supervisor</a><span class="muted" id="when"></span></header>
+<div id="body" class="muted">Loading…</div>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const pc=(a,b)=>b?Math.round(a/b*100)+"%":"–";
+(async()=>{const r=await fetch("/api/staff/evaluation");if(r.status===401){location.href="/login.html?next=/evaluate.html";return}const d=await r.json();
+if(!d.ok){$("body").textContent=d.reason;return}
+$("when").textContent="Last run "+new Date(d.ranAt).toLocaleString()+" · "+d.calls+" calls · "+d.turns+" caller turns";
+const ex=(t,l)=>l.length?`<section><h2 class="bad">${esc(t)} (${l.length})</h2>${l.map(x=>`<p><b>${esc(x.label)}</b></p><pre>${esc(x.transcript.join("\n"))}</pre>`).join("")}</section>`:"";
+$("body").innerHTML=`<div class="tiles">
+<div class="tile"><small>Booking success</small><b>${pc(d.booking.booked,d.booking.calls)}</b><small>${d.booking.booked} of ${d.booking.calls} booking calls ended with a booked appointment</small></div>
+<div class="tile"><small>Missed emergencies</small><b class="${d.emergencies.missed.length?"bad":""}">${d.emergencies.missed.length}</b><small>${d.emergencies.caught} of ${d.emergencies.calls} emergency calls reached staff</small></div>
+<div class="tile"><small>False alarms</small><b class="${d.falseAlarms.alarms.length?"bad":""}">${d.falseAlarms.alarms.length}</b><small>of ${d.falseAlarms.calls} calls with health words but no emergency</small></div>
+<div class="tile"><small>Response time per turn (logic only)</small><b>${d.responseMs.avg} ms</b><small>p95 ${d.responseMs.p95} ms · max ${d.responseMs.max} ms</small></div></div>
+<p class="muted">${esc(d.scope)}</p>
+${ex("Missed emergencies",d.emergencies.missed)}${ex("False alarms",d.falseAlarms.alarms)}${ex("Failed bookings",d.booking.failed)}
+<section><h2>Every call</h2><table><tr><th>Type</th><th>What the caller said</th><th>Reached staff</th><th>Booked</th><th>Turns</th><th>Avg ms</th></tr>
+${d.results.map(x=>`<tr><td>${esc(x.kind.replace("_"," "))}</td><td>${esc(x.label)}</td><td><span class="pill ${x.escalated?"yes":""}">${x.escalated?"yes "+esc(x.urgency):"no"}</span></td><td>${x.booked?"yes":"no"}</td><td>${x.turns}</td><td>${x.avgMs}</td></tr>`).join("")}</table></section>`})();
+</script></body></html>
