@@ -43,3 +43,13 @@ Not committed: the owner commits and pushes themselves.
 - The caller hears "on the way" only after the agency accepts. Self-harm calls are not sent automatically.
 - Settings: `AMBULANCE_DEMO=1`, `AMBULANCE_PASSWORD`. Tests: `test-ambulance.js` (20 checks).
 - Fixed: when an emergency came up during a booking, the staff alert showed the booking's health problem ("Knee pain") instead of the emergency.
+
+## "Anyone is okay" (28 Dec)
+- When the caller has no preference between two doctors, the AI asks the date first, then picks one who is free that day (and at the time asked for), speaks the caller's language, and has the fewest bookings. Before, it always took the first doctor in the list.
+- "First available" at the date question is now the nearest free day, not the 1st of the month. Tests in `test-booking.js`.
+
+## Real spoken Kannada test (29 Dec)
+- Spoken calls were run through the real call page with a generated Kannada voice as the microphone and the real Sarvam services.
+- Fixed from what speech-to-text really returned: "Sanjay" for sanje (evening), "Firstly", "Nobody is wrong" for anyone is okay, "I came first" for I have come before. A problem said at the family-number question is no longer lost.
+- "My knee is paining" alone now starts a booking without needing the LLM.
+- New emergency rule for dangerously low sugar. Like all the rules, it needs a clinician's review.

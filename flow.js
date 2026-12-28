@@ -19,17 +19,18 @@ const INTENTS = [   // order matters: "appointment" appears in many phrases, so 
   ["timings", "INFO", /timing|opd|working hours|visiting hours|when .*(doctor|dr)|which days|doctor.*(available|come)/],
   ["book", "BOOKING", /book|appointment|schedul|consult|\b(see|meet|visit|show (it|this|him|her|me) to) (an? |the |my )?(\w+ )?(doctor|dr\b|physician|specialist)|\bneed (an? |the )?(\w+ )?(doctor|physician|specialist)\b/]];
 const DEPTS = [["General Medicine", /general|physician|medicine/], ["Cardiology", /cardio|heart/], ["Orthopedics", /ortho|bone|joint/], ["Pediatrics", /pediatric|paediatric|child|kids/],
-  ["Gynecology", /gyn|women|obstetric|maternity/], ["Dermatology", /derma|skin/], ["ENT", /\bent\b|ear|nose|throat/]];
+  ["Gynecology", /gyn|women|obstetric|maternity/], ["Dermatology", /derma|skin/], ["ENT", /\bent\b|\bears?\b|nose|throat/]];
 // The caller describes the problem in their own words; we pick the department, so nobody needs to know department names.
 // Checked in order: a child's problem goes to Pediatrics even if it is a fever. Not a diagnosis: only a routing hint, and the caller can change it.
 const SYMPTOMS = [["Pediatrics", /\b(child|baby|babies|kid|kids|infant|toddler)\b/], ["Gynecology", /pregnan|period|menstru|white discharge|\bpcod|\bpcos/],
   ["Cardiology", /heart|palpitat|blood pressure|\bbp\b|hypertension/], ["Orthopedics", /bone|joint|knee|back ?pain|backache|shoulder|neck pain|fracture|sprain|arthritis|spine|ankle|wrist|\bhip\b/],
-  ["Dermatology", /skin|rash|itch|acne|pimple|hair ?fall|dandruff|eczema|psoriasis/], ["ENT", /\bear\b|ears|hearing|nose|sinus|throat|tonsil|nosebleed/],
-  ["General Medicine", /fever|cold|cough|headache|stomach|vomit|diarr|loose motion|sugar|diabet|weak|tired|body ?pain|infection|check.?up|general/]];
-const symptomDept = low => SYMPTOMS.find(([, re]) => re.test(low))?.[0];
+  ["Dermatology", /skin|\brash|\bitch|acne|pimple|hair ?fall|dandruff|eczema|psoriasis/], ["ENT", /\bears?\b|hearing|nose|sinus|throat|tonsil|nosebleed/],
+  ["General Medicine", /fever|cold|cough|headache|stomach|vomit|diarr|loose motion|sugar|diabet|\bweak|\btired|body ?pain|infection|check.?up|general/]];
+const DENIED = /\b(no|not|without|(don'?t|do not|doesn'?t|does not) have( any)?) [\w' ]{1,25}?(?=\s*(,|\.|\bbut\b|\bjust\b|\bonly\b))/g;   // "no knee pain, just fever": the knee does not count
+const symptomDept = low => { const x = low.replace(DENIED, " "); return SYMPTOMS.find(([, re]) => re.test(x))?.[0]; };
 const ASK_PROBLEM = "In a few words, what is the health problem? For example, fever, knee pain, or a skin rash.";
 // Family contact: asked once, for new patients with none on file. Spoken numbers arrive as digits or words ("nine eight double four...").
-const ASK_FAMILY = "One more thing. Tell me a family member's phone number, so we can inform them if there is ever an emergency. Or say no to skip.";
+const ASK_FAMILY = "One more thing. Tell me a family member's phone number, so we can inform them if there is ever an emergency. If you do not want to, say no.";
 const DIG = { zero: 0, oh: 0, o: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
 export function phoneFrom(text) {                  // -> "+91XXXXXXXXXX" for an Indian mobile number, else null
   let d = "", times = 1;
@@ -86,7 +87,7 @@ function numWords(s) {                                  // "twenty two" / "twent
 }
 export const WARM = ["Are you a new patient, or have you visited us before?", "In a few words, what is the health problem?", "For example, fever, knee pain, or a skin rash.", "Welcome.", "How can I help you today?", "You can book, reschedule or cancel an appointment, or ask about doctor timings, fees, Ayushman Bharat, or how to reach the hospital.",
   "Which department or doctor?", "We have General Medicine, Cardiology, Orthopedics, Pediatrics, Gynecology, Dermatology, ENT.", "Which date would you like to come in?", "Which time suits you?",
-  "Is there anything else I can help you with?", "You will get a message with the details.", "Please arrive 15 minutes early.", "Take care.", "Goodbye.", "Which doctor would you like?", "Of course, I will book it for your mother.", "What is her name?", "Thank you.", "How old is she?", "How old is he?"];
+  "Is there anything else I can help you with?", "You will get a message with the details.", "Please arrive 15 minutes early.", "Take care.", "Goodbye.", "Which doctor would you like?", "I will choose the available doctor for you.", "Of course, I will book it for your mother.", "What is her name?", "Thank you.", "How old is she?", "How old is he?"];
 export function parseDate(low, now = new Date()) {
   low = numWords(low);
   const base = new Date(now.getFullYear(), now.getMonth(), now.getDate()), add = n => { const d = new Date(base); d.setDate(d.getDate() + n); return d; };
@@ -328,15 +329,16 @@ function chooseTime(s, t) {                        // read everything back and g
 }
 function changeOf(s, low) {                        // another doctor or another date, keeping everything else
   const b = s.b, d = docOf(low), day = dateIn(low), t = timeOf(low);
+  if (d) b.any = null;                             // a doctor was named: that is a preference
   if (d && d.id !== b.doctor.id) { b.doctor = d; b.pre = { ...(b.pre || {}), time: t ?? b.time ?? null }; s.step = "date"; return step(s, dateWords(day ? H.dkey(day) : b.date)); }
   if (day && H.dkey(day) !== b.date) { b.pre = { ...(b.pre || {}), time: t ?? b.time ?? null }; s.step = "date"; return step(s, low); }
   return null;
 }
 function correction(s, low) {                      // at the read-back: change only what the caller corrects
   const b = s.b, ch = changeOf(s, low); if (ch) return ch;
-  const t = timeOf(low);
-  if (t != null && t !== b.time) return b.slots ? atTime(s, t) : notFree(s, t);
-  const rg = rangeOf(low); if (rg && b.slots) return offerRange(s, rg);
+  const t = timeOf(low), sw = anySwitch(s, low);
+  if (t != null && t !== b.time) return sw + (b.slots ? atTime(s, t) : notFree(s, t));
+  const rg = rangeOf(low); if (rg && b.slots) return sw + offerRange(s, rg);
   return null;
 }
 function alternatives(s, date) {                   // a full day: the nearest free day for this doctor, or another doctor that day
@@ -347,12 +349,43 @@ function alternatives(s, date) {                   // a full day: the nearest fr
   const parts = [near && `The nearest available day for ${b.doctor.name} is ${H.fmtDate(near)}.`, doc && `${doc.name}, also in ${b.doctor.dept}, is available on ${H.fmtDate(date)}.`].filter(Boolean);
   return parts.length ? parts.join(" ") + ` Would you like ${near ? "the nearest day" : ""}${near && doc ? ", or " : ""}${doc ? doc.name : ""}? Or tell me another date.` : "Which other date would you like?";
 }
+// "I have a fever, I need to see a doctor": the part that names the problem, so it is never asked again
+const problemIn = low => low.replace(DENIED, " ").split(/[,.;!?]|\b(?:and|so|please|because)\b|(?=\b(?:my|i have|i am|i need|i want|i would)\b)/).map(x => x.trim()).find(x => symptomDept(x) && !/\b(book|appointments?|doctors?|dr|specialists?|departments?|clinic|consult\w*|timings?|medicine)\b/.test(x)) || null;
 export function prefill(low) {                     // details said together with "book": doctor, department, date, time or range, problem
   const d = docOf(low), day = dateIn(low), pr = low.match(/\bfor (?:my |a |an |the )?(.+?)(?=\s+(?:on|at|tomorrow|today|with|next|this|in the)\b|\s+(?:after|before|from)\s+(?:\d|noon)|[,.?!]|$)/);
   const span = pr && /^(the )?(last |past |almost |about |over )*(\d+|a|an|one|two|three|four|five|six|seven|many|some|few|several|long)\s*(few )?(to \d+ )?(hour|day|week|month|year|time)s?\b/.test(pr[1]);   // "for two weeks" is how long, not what: then the sentence itself is the problem
   if (span && symptomDept(low)) return { doctor: d || null, date: day ? H.dkey(day) : null, time: timeOf(low), range: rangeOf(low), problem: low.charAt(0).toUpperCase() + low.slice(1, 120) };
-  const problem = pr && !span && !caregiverOf("for my " + pr[1]) && !dateIn(pr[1]) && timeOf(pr[1]) == null && !docOf(pr[1]) && !/^(an? )?(appointment|check|consult|visit|doctor)/.test(pr[1]) ? pr[1].trim() : null;
+  const problem = pr && !span && !caregiverOf("for my " + pr[1]) && !dateIn(pr[1]) && timeOf(pr[1]) == null && !docOf(pr[1]) && !/^(an? )?(appointment|check|consult|visit|doctor)/.test(pr[1]) ? pr[1].trim() : problemIn(low);
   return { doctor: d || null, date: day ? H.dkey(day) : null, time: timeOf(low), range: rangeOf(low), problem: problem ? problem.charAt(0).toUpperCase() + problem.slice(1) : null };
+}
+// ---------- "Anyone is okay": the caller has no preference between the doctors of a department ----------
+// The date is asked first. Then: free that day (and at the time asked for), speaks the caller's language, fewest bookings that day.
+const ANY_DOC = /\b(any|anyone|anybody|whoever|whichever|either|both|someone|somebody|first available|earliest|soonest|no (particular |special )?(preference|choice)|(no one|nobody) in particular|you (\w+ )?(choose|decide|pick|select|suggest|tell|say)|up to you|your (choice|wish)|as you (wish|like)|(does|do) ?n[o']?t (matter|mind|care)|don'?t (mind|care|know|have (a|any) preference)|nobody|no one|not sure|no idea|suggest|recommend|all (are |is )?(fine|ok|okay|good))\b/;
+const BEST_DOC = /\b(best|better|good|specialist|experienced|senior|expert)\b/;   // "who is better?": the AI never ranks doctors
+const NEAREST = /\b(first|1st|earliest|soonest|nearest|closest|next)\s+(available|free|possible|open)(\s+(date|day|time|slot|appointment|one))?\b|\b(earliest|soonest|nearest|as (early|soon) as possible|asap|(any|whichever|whatever) ?(day|date|time)|whenever)\b/g;
+const LANG_NAME = { "kn-IN": "Kannada", "hi-IN": "Hindi", "ta-IN": "Tamil", "te-IN": "Telugu", "ml-IN": "Malayalam", "mr-IN": "Marathi", "bn-IN": "Bengali", "gu-IN": "Gujarati", "pa-IN": "Punjabi" };
+function wantOf(low, pre) {                        // the time asked for, if any: { time } or { min, max }
+  const t = timeOf(low) ?? pre?.time ?? null;
+  if (t != null) return { time: t };
+  const rg = rangeOf(low) || pre?.range; return rg && !rg.pick ? rg : null;
+}
+const suits = (slots, w) => !w || slots.some(x => w.time != null ? Math.abs(x - w.time) <= H.SLOT / 2 : (w.min == null || x >= w.min) && (w.max == null || x <= w.max));
+function pickAny(s, date, want, strict) {
+  const speaks = d => d.languages.includes(LANG_NAME[s.lang]) ? 1 : 0;
+  const free = s.b.any.map(d => ({ d, slots: H.get_available_slots({ doctorId: d.id, date }).slots || [], busy: H.affected_appointments({ doctorId: d.id, date }).length })).filter(x => x.slots.length);
+  const fit = free.filter(x => suits(x.slots, want)), pool = fit.length || strict ? fit : free;
+  return pool.sort((a, b) => speaks(b.d) - speaks(a.d) || a.busy - b.busy)[0]?.d || null;
+}
+function nearestDay(docs) {                        // the first day, from today, on which one of these doctors has a free time
+  for (let i = 0; i <= 21; i++) { const d = new Date(H.now()); d.setDate(d.getDate() + i); if (docs.some(x => H.get_available_slots({ doctorId: x.id, date: H.dkey(d) }).ok)) return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+  return null;
+}
+function anySwitch(s, low) {                       // no preference, and the time asked for only suits the other doctor: change to that doctor
+  const b = s.b; if (!b.any || b.appt || !b.date || dateIn(low)) return "";
+  const want = wantOf(low); if (!want || suits(b.slots || [], want)) return "";
+  const d = pickAny(s, b.date, want, true); if (!d || d.id === b.doctor.id) return "";
+  b.doctor = d; b.slots = H.get_available_slots({ doctorId: d.id, date: b.date }).slots; b.offered = b.slots; b.page = 0; log(s, "doctor_chosen", { doctor: d.name, why: "free at the time asked for" });
+  return `${d.name} is available at that time. `;
 }
 function autofill(s, r) {                          // after each step, use details the caller already gave instead of asking again
   const p = s.b?.pre; if (!p) return r;
@@ -429,34 +462,55 @@ function step(s, low) {
       if (s.step === "infoDept") return more(s, (d ? [d] : docs).map(x => H.doctor_timings(x) + ".").join(" "));
       if (d) { b.doctor = d; s.step = "date"; return `Certainly. ${d.name} in ${dept}. Which date would you like to come in?`; }
       if (docs.length === 1) { b.doctor = docs[0]; s.step = "date"; return `${dept} has ${docs[0].name}. Which date would you like to come in?`; }
-      b.docs = docs; s.step = "doctor"; return `In ${dept} we have ${docs.map(x => x.name).join(" and ")}. Which doctor would you like?`;
+      b.docs = docs; s.step = "doctor"; if (/\b(any|whichever) (available |good )?doctor\b|\bwhoever\b/.test(b.trigger || "")) return step(s, "any doctor");   // already said it does not matter
+      return `In ${dept} we have ${docs.map(x => x.name).join(" and ")}. Which doctor would you like?`;
     }
     case "doctor": {
-      const d = docOf(low, b.docs) || (/\b(any|anyone|whoever|either|first)\b/.test(low) ? b.docs[0] : /\bsecond\b/.test(low) ? b.docs[1] : null);
-      if (!d) return fail(s, `Please say ${b.docs.map(x => x.name).join(" or ")}.`);
+      const best = BEST_DOC.test(low), any = ANY_DOC.test(low) || best;
+      const d = docOf(low, b.docs) || (any ? null : /\bfirst\b/.test(low) ? b.docs[0] : /\bsecond\b/.test(low) ? b.docs[1] : null);
+      if (!d && any) {
+        const day = dateIn(low), soon = /\b(first available|earliest|soonest)\b/.test(low) && nearestDay(b.docs), w = wantOf(low);
+        b.any = b.docs; b.doctor = b.docs[0]; s.step = "date";       // the doctor is chosen for real once the date is known
+        b.pre = { ...(b.pre || {}), ...(day || soon ? { date: b.pre?.date && !day ? b.pre.date : H.dkey(day || soon) } : {}), ...(w ? { time: w.time ?? null, range: w.time == null ? w : null } : {}) };
+        return ok(s, (best ? `Both are ${b.docs[0].dept} doctors. ` : "") + "I will choose the available doctor for you. Which date would you like to come in?");
+      }
+      if (!d) return fail(s, `Please say ${b.docs.map(x => x.name).join(" or ")}. If both are okay, say any doctor.`);
       b.doctor = d; s.step = "date"; return ok(s, `${d.name}. Which date would you like to come in?`);
     }
     case "date": {
       if (b.alt) {                                 // we offered the nearest free day or another doctor
         const a = b.alt, other = a.doc && docOf(low, [a.doc]); b.alt = null;
-        if (other) { b.doctor = other; return step(s, dateWords(a.docDate)); }
+        if (other) { b.doctor = other; b.any = null; return step(s, dateWords(a.docDate)); }
         if (a.near && (YES.test(low) || /\b(nearest|earliest|first|that)\b/.test(low)) && !dateIn(low)) return step(s, dateWords(a.near));
       }
-      const d = parseDate(low); if (!d) return fail(s, "Which date would you like? For example, tomorrow, or Monday.");
+      const soon = low.search(NEAREST) >= 0, d = soon ? dateIn(low.replace(NEAREST, " ")) || nearestDay(b.any || [b.doctor]) : parseDate(low);   // "first available" is the nearest free day, not the 1st
+      if (!d) return fail(s, "Which date would you like? For example, tomorrow, or Monday.");
+      let why = "";
+      if (b.any) {
+        const named = docOf(low, b.any), want = wantOf(low, b.pre);
+        if (named) { b.doctor = named; b.any = null; }
+        else {
+          const best = pickAny(s, H.dkey(d), want);
+          if (!best) { const next = nearestDay(b.any), dept = b.doctor.dept; if (next) b.doctor = pickAny(s, H.dkey(next)); return ok(s, `No doctor in ${dept} is available on ${H.fmtDate(H.dkey(d))}. ` + alternatives(s, H.dkey(d))); }
+          b.doctor = best; const l = LANG_NAME[s.lang]; if (l && best.languages.includes(l)) why = `${best.name} speaks ${l}. `;
+          if (want && !b.pre?.time && !b.pre?.range) b.pre = { ...(b.pre || {}), time: want.time ?? null, range: want.time == null ? want : null };
+          log(s, "doctor_chosen", { doctor: best.name, why: "no preference: free that day, language, fewest bookings" });
+        }
+      }
       const r = tool(s, "get_available_slots", { doctorId: b.doctor.id, date: H.dkey(d) });
       if (!r.ok) return ok(s, r.reason + " " + alternatives(s, H.dkey(d)));
-      b.date = H.dkey(d); b.slots = r.slots; return ok(s, offer(s));
+      b.date = H.dkey(d); b.slots = r.slots; return ok(s, why + offer(s));
     }
     case "slot": {
       if (/\b(another|other) (day|date)\b|different (day|date)/.test(low)) { s.step = "date"; return "Sure. Which date would you like?"; }
       const no = ordinal(s, low); if (no != null) return ok(s, chooseTime(s, no));
       const ch = changeOf(s, low); if (ch) return ch;      // a new date or doctor
-      const rg = rangeOf(low); if (rg) return ok(s, offerRange(s, rg));
+      const sw = anySwitch(s, low), rg = rangeOf(low); if (rg) return ok(s, sw + offerRange(s, rg));
       if (/\b(later|more|other|different)\b/.test(low)) return ok(s, moreTimes(s));
       const t = pickSlot(low, b.offered) ?? (b.slots.includes(timeOf(low)) ? timeOf(low) : null);
-      if (t == null && timeOf(low) != null) return ok(s, atTime(s, timeOf(low)));
+      if (t == null && timeOf(low) != null) return ok(s, sw + atTime(s, timeOf(low)));
       if (t == null) return fail(s, `Please say a time, for example ${H.fmtTime(shown(b)[0])}.`);
-      return ok(s, chooseTime(s, t));
+      return ok(s, sw + chooseTime(s, t));
     }
     case "rescheduleConfirm": {                    // read back before changing anything
       if (YES.test(low) && !/\b(no|not)\b/.test(low)) {
@@ -542,8 +596,11 @@ function step(s, low) {
   return fail(s, "Sorry, I did not understand. " + HELP);
 }
 
+// One spoken word often comes back from speech-to-text as something else (heard in real tests): "sanje" (evening) as "Sanjay", "the first one" as "Firstly".
+// Only while booking, where a name is not expected.
+const MISHEARD = [[/\bsan(jay|je|jeh|ja|jey)\b/g, "evening"], [/\b(belagge|belige|beligge)\b/g, "morning"], [/\bmadhyahna\b/g, "afternoon"], [/\b(naale|nale)\b/g, "tomorrow"], [/\bfirstly\b/g, "first"], [/\bsecondly\b/g, "second"], [/\bthirdly\b/g, "third"]];
 function handleInner(s, said, raw) {
-  const t = said.trim(), low = t.toLowerCase();
+  const t = said.trim(); let low = t.toLowerCase();
   if (s.state === "ESCALATED") {
     if (s.urgency !== "HIGH") {                        // waiting for a call back, and now an emergency: raise it to HIGH
       const all = [low, (raw || "").toLowerCase()], now = safetyCheck(all), sos = all.map(x => x.match(SOS_NOW)).find(Boolean);
@@ -574,8 +631,10 @@ function handleInner(s, said, raw) {
     if (!name) return fail(s, "Sorry, I did not catch your name. Could you say it again?");
     s.p.name = name; s.step = "ptype"; return ok(s, `Thank you ${name}. Are you a new patient, or have you visited us before?`);
   }
+  if (["doctor", "date", "slot", "confirm", "rescheduleConfirm", "pick"].includes(s.step)) for (const [re, w] of MISHEARD) low = low.replace(re, w);
   if (s.state === "IDENTIFY" && s.step === "ptype") {
-    let k = /\b(new|first|never|not|hosa)\b/.test(low) ? "new" : /\b(return|returning|old|before|already|existing|visited|again|yes|haleya)\b/.test(low) ? "returning" : null;
+    let k = /\b(came|come|been|visited|was) (to you |to the hospital |here )?(first|before|earlier|already)\b/.test(low) && !/\b(not|never|n'?t|time)\b/.test(low) ? "returning"   // "I have come before" is often translated as "I came first"
+      : /\b(new|first|never|not|hosa)\b/.test(low) ? "new" : /\b(return|returning|old|before|already|existing|visited|again|yes|haleya)\b/.test(low) ? "returning" : null;
     let note = "";
     if (!k) { if (++s.ptypeTries < 2) { s.failed = true; return "Please say new patient, or returning patient."; } k = "new"; note = "That is fine, I will note you as a new patient. "; }
     s.p.patientType = k;
@@ -603,6 +662,11 @@ function handleInner(s, said, raw) {
   if ((s.step === "intent" || s.step === "more") && !hit && caregiverOf(low)) {   // "my mother has knee pain": that is a booking for her
     s.p.intent = "book"; setState(s, "BOOKING"); s.b = { problemText: t }; s.step = "problem"; return step(s, low);
   }
+  if ((s.step === "intent" || s.step === "more") && !hit && symptomDept(low) && !BYE.test(low)) {   // "my knee is paining": telling us the problem is asking for a doctor
+    s.p.intent = "book"; setState(s, "BOOKING"); s.b = { problemText: t, pre: prefill(low) }; s.step = "problem"; const r = step(s, low);
+    if (low.split(/\s+/).length > 8) s.failed = true;   // a long sentence may hold more (a doctor, a time in odd words): the LLM may read it too, and this answer stays if it cannot
+    return r;
+  }
   if (["dept", "doctor", "date", "infoDept", "prepDept", "pick"].includes(s.step) && hit && hit[0] !== "book" && /re-?schedul|cancel|queue|token|timing|preparation/.test(low)) return ok(s, startIntent(s, hit[0], low));   // caller changed their mind mid-flow
   if ((s.step === "intent" || s.step === "more") && /^\s*(an |the )?appointments?\s*[.!?]?\s*$/.test(low)) return ok(s, "Would you like to book a new appointment, reschedule one, or cancel one?");
   if (s.step === "more") { if (!hit && BYE.test(low)) return end(s); if (!hit && YES.test(low)) return ok(s, "Of course. How can I help you? " + HELP); if (!hit) return fail(s, "Sorry, I did not understand. " + HELP); }
@@ -623,6 +687,10 @@ function familyStep(s, t, low) {
   }
   const ph = phoneFrom(t);
   if (ph && ph === s.phone) return "That is your own number. Please tell me a family member's number, or say skip.";
+  const hit = INTENTS.find(([, , re]) => re.test(low));
+  if (!ph && !/\d{3}/.test(low) && (symptomDept(low) || caregiverOf(low) || (hit && hit[0] !== "cancel"))) {   // they went straight to their problem: help with that, do not insist on a number
+    setState(s, "INTENT"); s.step = "intent"; s.b = {}; return handleInner(s, t);
+  }
   if (ph) { b.family = ph; s.step = "familyConfirm"; return ok(s, `I heard ${spaced(ph)}. Is that right?`); }
   if (/\b(no|nope|skip|later|nobody|no one|not now|don'?t have|none)\b/.test(low) || (b.familyTries = (b.familyTries || 0) + 1) >= 2) return toIntent(s, "That is fine.");
   return "Sorry, I could not catch a 10-digit mobile number. Please say it again, or say skip.";

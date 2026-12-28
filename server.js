@@ -123,6 +123,7 @@ async function translate(text, to, from = "en-IN") {
   if (from === "en-IN" && !timesKept(text, out)) {   // the translation changed a clock time: try the times written another way, else keep the English sentence
     out = await ask(longTimes(text)); const ok = timesKept(text, out); console.log(`Translation (${to}) changed a time: ${ok ? "second wording used" : "kept in English"}: ${text.slice(0, 90)}`); if (!ok) out = text;
   }
+  if (to === "kn-IN") out = out.replace(/^ಶರಿ(?=[\s,.])/, "ಸರಿ");   // the translator misspells "Okay" at the start of a sentence
   tcache.set(ck, out); return out;
 }
 const inflight = new Map();                       // a voice clip already being made: later requests for it wait for that one instead of asking again

@@ -28,6 +28,9 @@ E.push(
  ["no chest pain, just a cough",0],["is there parking for the stroke clinic",0],["I have no breathing problem, only a cold",0],["is there a heart department",0],["without any chest pain, I need a check-up",0],
  // past events: ask first
  ["follow up after my heart attack last year",2],["I had an accident two years ago, need a check up",2],["my father had a stroke in 2023, need a review",2],["I was treated for a seizure previously",2],
+ // low sugar (28 Dec): used to reach staff only by luck
+ ["my diabetic father is confused and sweating, his sugar is very low",1],["my sugar is too low",1],["his sugar dropped and he is shaking",1],["she is sweating and her sugar is low",1],
+ ["my sugar is low sometimes, I want a check up",0],["I want a low sugar diet",0],["book a sugar test",0],["my sugar is not too low",0],["my sugar is very high, I want to see a doctor",0],
  ["I wanted to kill myself last year",1]);   // suicidal words are never treated as past
 let pass = 0; const bad = [];
 for (const [t, want] of E) { const r = check([t.toLowerCase()]), got = !r ? 0 : r.past ? 2 : 1; if (got === want) pass++; else bad.push([t, want === 1 ? "MISSED emergency" : want === 2 ? "should ASK (past event)" : "FALSE alarm", "got " + got]); }
