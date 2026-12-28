@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex">
+<title>JanMitra Health – Payment</title>
+<style>
+:root{--bg:#f3efe6;--ink:#1d2a24;--card:#fffdf8;--line:#cfc7b4;--mute:#5f6b63;--hi:#c0392b;--ok:#1f7a4d;--soft:#e6efe6;--wait:#8a5a14}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1512;--ink:#e8efe9;--card:#17211c;--line:#2b3a32;--mute:#9aa99f;--hi:#ff8a7d;--ok:#2a8f5c;--soft:#1d2e25;--wait:#e0a030}}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.45 Georgia,serif;padding:16px}
+main{max-width:460px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px}h1{font-size:21px;margin:0}h2{font-size:17px;margin:0 0 10px}
+section{background:var(--card);border:1.5px solid var(--line);border-radius:16px;padding:18px}
+.mute{color:var(--mute);font-size:16px}.demo{padding:8px;border:2px solid var(--hi);border-radius:10px;color:var(--hi);font-weight:700;text-align:center}
+.row{display:flex;justify-content:space-between;gap:14px;padding:9px 0;border-bottom:1px solid var(--line)}.row b{white-space:nowrap}.row.tot{border:0;font-size:24px;font-weight:700;padding-bottom:4px}
+.m{display:flex;align-items:center;gap:12px;width:100%;min-height:58px;padding:10px 14px;margin-top:10px;text-align:left;border:1.5px solid var(--line);border-radius:14px;background:none;color:var(--ink);font:600 18px Georgia,serif;cursor:pointer}
+.m[aria-expanded=true]{border-color:var(--ok);background:var(--soft);border-radius:14px 14px 0 0;border-bottom:0}.m svg{flex:none;width:26px;height:26px;fill:none;stroke:var(--ok);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.p{border:1.5px solid var(--ok);border-top:0;border-radius:0 0 14px 14px;background:var(--soft);padding:4px 14px 14px;text-align:center}.p ol{text-align:left;margin:6px 0;padding-left:24px}.p li{margin:6px 0}
+.btn{display:block;width:100%;padding:14px;margin:12px 0 0;border-radius:28px;border:2px solid var(--ok);background:var(--ok);color:#fff;font:600 19px Georgia,serif;text-align:center;text-decoration:none;cursor:pointer}.btn.sec{background:none;color:var(--ink)}
+.small{padding:6px 14px;border-radius:16px;border:1.5px solid var(--ok);background:none;color:var(--ink);font:600 15px Georgia,serif;cursor:pointer;white-space:nowrap}
+#qr{display:inline-block;padding:12px;background:#fff;border-radius:10px;margin:8px 0}#qr img{display:block}
+.id{font:600 17px ui-monospace,Menlo,monospace;word-break:break-all;user-select:all}.idrow{display:flex;justify-content:center;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}
+input{width:100%;padding:12px;margin-top:12px;font:17px Georgia,serif;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);text-align:center}
+#wait{display:flex;align-items:center;justify-content:center;gap:10px;color:var(--wait);font-weight:600}.dot{width:12px;height:12px;border-radius:50%;background:var(--wait);animation:b 1.4s infinite}@keyframes b{50%{opacity:.25}}@media(prefers-reduced-motion:reduce){.dot{animation:none}}
+#msg{text-align:center;font-size:20px;font-weight:600}.tick{width:72px;height:72px;margin:0 auto 10px;display:block;fill:none;stroke:var(--ok);stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(--wait);outline-offset:2px}
+@media print{body{background:#fff;color:#000}.noprint{display:none!important}section{border-color:#999;background:#fff}}
+</style></head><body><main>
+<header><div><h1>JanMitra Health</h1><div id="title" class="mute" role="status">Loading…</div></div><button class="small noprint" id="listen" hidden></button></header>
+<div class="demo" id="demo" hidden>DEMO: no real money is paid</div>
+
+<section id="msg" role="status" hidden><svg class="tick" id="tick" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21"/><path d="M14 25l7 7 13-15"/></svg><div id="msgT"></div></section>
+
+<section id="bill" hidden><h2 id="billT"></h2><div id="items"></div><div class="row tot"><span id="totT"></span><span id="amt"></span></div>
+  <div id="rec" hidden><div class="row"><span id="recT"></span><b id="recNo"></b></div><div class="row"><span id="dateT"></span><span id="recAt"></span></div><button class="btn sec noprint" id="print"></button></div>
+  <div class="mute" id="free"></div></section>
+
+<section id="open" hidden><h2 id="how"></h2>
+  <button class="m" data-p="upi"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18.5h2"/></svg><span id="mUpi"></span></button>
+  <div class="p" id="p-upi" hidden><a class="btn" id="upi"></a></div>
+  <button class="m" data-p="scan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3M21 14v7h-7v-1"/></svg><span id="mScan"></span></button>
+  <div class="p" id="p-scan" hidden><div id="qr"></div><div class="mute" id="scanT"></div></div>
+  <button class="m" data-p="keypad"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M9 6h6M9.5 12h.01M12 12h.01M14.5 12h.01M9.5 15h.01M12 15h.01M14.5 15h.01M9.5 18h.01M12 18h.01M14.5 18h.01"/></svg><span id="mKeypad"></span></button>
+  <div class="p" id="p-keypad" hidden><ol><li><span id="k1"></span> <a class="id" id="dial">*99#</a></li><li id="k2"></li><li id="k3"></li><li id="k4"></li></ol></div>
+  <button class="m" data-p="hospital"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V6l8-3 8 3v15M2 21h20M12 8v6M9 11h6M10 21v-4h4v4"/></svg><span id="mHospital"></span></button>
+  <div class="p" id="p-hospital" hidden><p id="hosp"></p><button class="btn" id="later"></button></div>
+  <div id="idBox" hidden><div class="idrow"><span class="mute" id="idT"></span><span class="id" id="upiId"></span><button class="small" id="copy"></button></div></div>
+  <div id="claim" hidden><input id="ref" inputmode="numeric" maxlength="30"><button class="btn sec" id="paid"></button></div>
+</section>
+<section id="waitBox" hidden><div id="wait"><span class="dot"></span><span id="waitT"></span></div></section>
+
+<section id="app" hidden><h2>Demo UPI app</h2><div class="row"><span>To</span><b>JanMitra Health</b></div><div class="row"><span>For</span><b id="appFor"></b></div><div class="row tot"><span>Amount</span><span id="appAmt"></span></div>
+  <p class="mute">This stands in for a real UPI app. No bank is contacted. Never type your UPI PIN on a web page.</p><button class="btn" id="approve">Approve demo payment</button><button class="btn sec" id="decline">Cancel</button></section>
+<p class="mute" id="safe" style="text-align:center;margin:0"></p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" integrity="sha512-CNgIRecGo7nphbeZ04Sc13ka07paqdeTu0WR1IM4kNcpmBAUSHSQX0FslNhTDadL4O5SAGapGt4FodqL8My0mA==" crossorigin="anonymous"></script>
+<script>
+const $=i=>document.getElementById(i),Q=new URLSearchParams(location.search),token=Q.get("t")||"";
+let ui=null,last="",drawn=false,app=Q.get("app")==="1",sound=null;
+const local=/^(localhost|127\.|\[::1\])/.test(location.hostname);
+const words={title:"title",billT:"bill",totT:"total",free:"free",how:"how",mUpi:"mUpi",mScan:"mScan",mKeypad:"mKeypad",mHospital:"mHospital",upi:"pay",scanT:"scan",idT:"id",copy:"copy",k1:"k1",k2:"k2",k3:"k3",k4:"k4",hosp:"hosp",later:"choose",paid:"paid",recT:"receipt",dateT:"date",print:"print",safe:"safe",listen:"listen"};
+function draw(v){
+  if(v.ui){ui=v.ui;for(const k in words)$(k).textContent=ui[words[k]];$("ref").placeholder=ui.ref;$("ref").setAttribute("aria-label",ui.ref);document.documentElement.lang=v.lang}
+  const key=JSON.stringify([v.state,v.later,v.receipt,v.amount,app]);if(key===last)return;last=key;
+  const open=v.state==="open",inApp=app&&v.demo&&open,paid=v.state==="paid";
+  $("demo").hidden=!v.demo;$("listen").hidden=!open||inApp;$("bill").hidden=inApp||v.state==="closed";$("open").hidden=!open||inApp;$("app").hidden=!inApp;$("waitBox").hidden=!open||inApp;
+  $("amt").textContent=$("appAmt").textContent="₹"+v.amount;$("appFor").textContent=v.appts.map(a=>a.id).join(", ");
+  $("items").replaceChildren(...v.appts.map(a=>{const r=document.createElement("div"),l=document.createElement("span"),b=document.createElement("b"),m=document.createElement("div");r.className="row";m.className="mute";l.textContent=`${a.doctor}, ${a.dept}`;m.textContent=`${a.date}, ${a.time} · ${a.id}`;l.append(m);b.textContent="₹"+v.fee;r.append(l,b);return r}));
+  $("free").hidden=!open;$("rec").hidden=!paid||!v.receipt;$("recNo").textContent=v.receipt||"";$("recAt").textContent=v.paidAt?new Date(v.paidAt).toLocaleString(v.lang):"";
+  $("msg").hidden=open&&!v.later||inApp;$("tick").style.display=paid?"":"none";$("msgT").textContent=paid?ui.done:v.state==="claimed"?ui.thanks:v.state==="closed"?ui.closed:ui.later;
+  $("waitT").textContent=ui.waiting;
+  if(!open)return;
+  $("upi").href=v.demo?"?t="+encodeURIComponent(token)+"&app=1":v.upi;
+  $("idBox").hidden=$("claim").hidden=v.demo;$("upiId").textContent=v.upiId||"";
+  if(v.demo)$("dial").removeAttribute("href");else $("dial").href="tel:*99%23";
+  if(!drawn&&window.QRCode){drawn=true;const own=v.base||(local?null:location.origin);   // demo: the code opens the demo payment on the phone that scans it, and this page updates by itself
+    new QRCode($("qr"),{text:v.demo?(own||location.origin)+"/pay.html?t="+token+"&app=1":v.upi,width:210,height:210,correctLevel:QRCode.CorrectLevel.M});
+    if(v.demo&&!own)$("scanT").textContent="Demo: a phone can open this code only when the website is online (PUBLIC_URL)."}}
+async function load(first){const r=await fetch("/api/pay/"+encodeURIComponent(token)+(first?"":"?ui=0")),v=await r.json();if(!r.ok){$("title").textContent=v.error;return false}draw(v);return v.state==="open"||v.state==="claimed"||v.state==="paid"&&!v.receipt}
+const post=(u,b)=>fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
+async function send(btn,u,b){btn.disabled=true;try{await post(u,b);await load()}finally{btn.disabled=false}}
+document.querySelectorAll(".m").forEach(b=>{b.setAttribute("aria-expanded","false");b.onclick=()=>{const on=b.getAttribute("aria-expanded")!=="true";document.querySelectorAll(".m").forEach(x=>{const o=x===b&&on;x.setAttribute("aria-expanded",o);$("p-"+x.dataset.p).hidden=!o})}});
+$("paid").onclick=()=>send($("paid"),"/api/pay/claim",{token,ref:$("ref").value});
+$("approve").onclick=()=>send($("approve"),"/api/pay/claim",{token});
+$("decline").onclick=()=>{app=false;last="";history.replaceState(null,"","?t="+encodeURIComponent(token));load()};
+$("later").onclick=()=>send($("later"),"/api/pay/later",{token}).then(()=>scrollTo(0,0));
+$("print").onclick=()=>print();
+$("copy").onclick=async()=>{try{await navigator.clipboard.writeText($("upiId").textContent);$("copy").textContent=ui.copied}catch{getSelection().selectAllChildren($("upiId"))}};
+$("listen").onclick=async()=>{if(sound&&!sound.paused){sound.pause();return}$("listen").disabled=true;try{const j=await (await post("/api/tts",{text:ui.speech,lang:document.documentElement.lang})).json();if(j.audio){sound=new Audio("data:audio/wav;base64,"+j.audio);await sound.play()}}catch(e){}finally{$("listen").disabled=false}};
+(async()=>{let on=true,first=true;while(on){try{on=await load(first);first=false}catch(e){if(first)$("title").textContent="The page could not be loaded. Trying again…"}await new Promise(r=>setTimeout(r,2500))}})();
+</script></body></html>
