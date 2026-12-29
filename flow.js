@@ -712,7 +712,7 @@ function handleInner(s, said, raw) {
 // ---------- What the caller asked for before we knew their name ----------
 // People say "I want to book an appointment for knee pain" at the first question, whatever it was. It is kept (s.early), said back, and used as soon as the name is known.
 export const ASK_PTYPE = "Are you a new patient, or have you visited us before?";
-const FILLER = /^\s*(?:(?:yeah|yes|yep|hello|hi|hey|ok|okay|sure|uh|um|hmm|so|actually|sir|madam|namaste|namaskara|good (?:morning|afternoon|evening))\b[\s,.!]*)+/i;
+const FILLER = /^\s*(?:(?:yeah|yes|yep|hello|hi|hey|ok|okay|sure|uh|um|hmm|so|actually|sir|madam|namaste|namaskara|good (?:morning|afternoon|evening)|thank you(?: (?:so|very) much)?|thanks)\b[\s,.!]*)+/i;
 const SENTENCE = /^(i|i'm|i've|we|my|can|could|please|is|are|do|does|did|what|which|when|where|how|who|why|there|he|she|the|want|need|book|for|tell|give)\b/i;
 const requestIn = low => { const hit = INTENTS.find(([, , re]) => re.test(low)), d = symptomDept(low), long = low.trim().split(/\s+/).length > 2; return hit || (d && (d !== "Pediatrics" || long)) || (long && caregiverOf(low)); };   // "Baby" and "Baby Rani" are names, not a child's illness
 export const isRequest = text => !!requestIn(String(text || "").replace(FILLER, "").toLowerCase());
