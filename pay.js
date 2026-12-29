@@ -8,7 +8,7 @@ import { db } from "./db.js";
 import * as H from "./hospital.js";
 
 const upi = () => { const u = String(process.env.UPI_ID || "").trim(); return /^[\w.-]{2,256}@[a-z][a-z0-9.-]{1,63}$/i.test(u) ? u : null; };
-export const demo = () => process.env.PAYMENT_DEMO === "1";
+export const demo = () => String(process.env.PAYMENT_DEMO || "").trim() === "1";
 export const enabled = () => demo() || !!upi();
 export const UI = {
   title: "Consultation fee", bill: "Your bill", total: "Total", free: "Free with an Ayushman or BPL card. Please bring the card to the hospital.", how: "How would you like to pay?",

@@ -71,7 +71,7 @@ function ageFrom(text) {                             // "72", "seventy two", "si
 const ADVICE = /which (medicine|tablet)|what (medicine|tablet)|dosage|\bdose\b|should i take|can i take|prescri|diagnos|is it serious|symptom|what disease|do i have|home remedy|cure/;
 const HELP = "You can book, reschedule or cancel an appointment, or ask about doctor timings, fees, Ayushman Bharat, or how to reach the hospital.";
 const YES = /\b(yes|yeah|yep|sure|ok|okay|correct|confirm|go ahead|right|please do)\b/, NO = /\b(no|nope|not|don'?t|dont|keep)\b/;
-const BYE = /\b(bye|goodbye|good bye|that'?s all|that is all|nothing else|no thank|thank you|thanks)\b|^\s*(no|nope|nothing)\s*[.!]?\s*$/;
+const BYE = /\b(bye|goodbye|good bye|that'?s all|that is all|nothing else|no thank|thank you|thanks)\b|^\s*(no|nope|nothing)\s*[.!]?\s*$|\b(don'?t|do not) (need|want|require) (any |anything|any more |more )?(help|assistance|anything|more)?( else| more| now)?\s*[.!]?\s*$|^\s*(no|nope)\b[\s,.]*((no )?need|(i am|i'm|all|it is|it's) (fine|good|ok|okay|done|enough))\s*[.!]?\s*$/;
 const STATE_OF = { book: "BOOKING", reschedule: "RESCHEDULE", cancel: "CANCEL", queue: "INFO", prep: "INFO", timings: "INFO", forget: "INFO" };
 
 const FULL = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"], MON = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
