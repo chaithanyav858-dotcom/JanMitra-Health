@@ -20,7 +20,7 @@ await new Promise(r => fake.on("listening", r));
 const dirs = [], procs = [];
 async function server(env = {}) {                          // a fresh server for the "no credits" checks, so the one-minute rest does not touch the others
   const PORT = 4000 + Math.floor(Math.random() * 4000), B = `http://localhost:${PORT}`, cache = mkdtempSync(join(tmpdir(), "jm-cache-")); dirs.push(cache);
-  const p = spawn(process.execPath, ["server.js"], { env: { ...process.env, PORT: String(PORT), DB_FILE: ":memory:", STAFF_PASSWORD: "pw", SARVAM_API_KEY: "fake", LLM_UNDERSTANDING: "off",
+  const p = spawn(process.execPath, ["server.js"], { env: { ...process.env, PORT: String(PORT), DB_FILE: ":memory:", LOG_PRIVATE: "1", STAFF_PASSWORD: "pw", SARVAM_API_KEY: "fake", LLM_UNDERSTANDING: "off",
     SARVAM_API_URL: `http://localhost:${fake.address().port}`, CACHE_DIR: cache, SMS_PROVIDER: "console", STAFF_CONTACTS: "", STAFF_PHONE: "", PUBLIC_URL: "", HIDE_LATER: "", AMBULANCE_DEMO: "", TWILIO_SID: "", UPI_ID: "", PAYMENT_DEMO: "", ...env }, stdio: ["ignore", "pipe", "pipe"] });
   const o = { p, log: "", exited: false }; procs.push(p); p.stdout.on("data", d => o.log += d); p.stderr.on("data", d => o.log += d); p.on("exit", () => o.exited = true);
   for (let i = 0; i < 80; i++) { try { await fetch(B); break; } catch { await new Promise(r => setTimeout(r, 150)); } }

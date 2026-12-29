@@ -53,3 +53,18 @@ Not committed: the owner commits and pushes themselves.
 - Fixed from what speech-to-text really returned: "Sanjay" for sanje (evening), "Firstly", "Nobody is wrong" for anyone is okay, "I came first" for I have come before. A problem said at the family-number question is no longer lost.
 - "My knee is paining" alone now starts a booking without needing the LLM.
 - New emergency rule for dangerously low sugar. Like all the rules, it needs a clinician's review.
+
+## Judges' Day 1 feedback: privacy and speed (29 Dec)
+- `privacy.js`: the terminal hides phone numbers, names and callers' words. The staff page no longer receives full numbers or the location link's secret key.
+- `forget.js`: old call text is deleted after 30 days (`KEEP_CALL_DAYS`), and a caller can say "delete my data" (SMS code, then a clear yes).
+- Speed: the wait after the caller stops talking went from 1.5 s to 1.1 s, and 40 more common sentences are voiced in advance.
+- Load test (our server only, simulated Sarvam, LLM off): 100 calls at the same moment, 0 errors, and only 1 booking for a slot all 100 wanted.
+- Still open: the database file is not encrypted.
+
+## The AI forgot what the caller said first (29 Dec, found in a mentor's call)
+- "I want to book an appointment for knee pain", said while the AI was asking for the name, was taken as the name, and everything was asked again. Now a request said at the menu, language, name, new/returning or family question is kept, said back, and used as soon as the name is known.
+- A date or time said early ("knee pain, Thursday at 10 am") is used, not asked again. Tests in `test-booking.js`; also checked with spoken English, Kannada and Hindi through the real Sarvam services.
+
+## Staff dashboard redesign (29 Dec)
+- `public/supervisor.html`: one list of people (needs help now, on a call, earlier), the selected person with map, ambulance, booking and conversation, and the latest bookings. New tabs: Appointments (upcoming, past, cancelled), Messages, Activity.
+- Bookings were only on the doctor's list before; `/api/supervisor/bookings` now feeds the dashboard (staff login, last 4 digits only).

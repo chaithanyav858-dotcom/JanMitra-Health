@@ -22,7 +22,7 @@ await new Promise(r => fake.on("listening", r));
 const cache = mkdtempSync(join(tmpdir(), "jm-cache-")), dirs = [cache]; let log = "";
 async function server(extra) {
   const PORT = 11000 + Math.floor(Math.random() * 3000), B = `http://localhost:${PORT}`;
-  const p = spawn(process.execPath, ["server.js"], { env: { ...process.env, PORT: String(PORT), DB_FILE: ":memory:", STAFF_PASSWORD: "pw", SARVAM_API_KEY: "fake", LLM_UNDERSTANDING: "off", SARVAM_API_URL: `http://localhost:${fake.address().port}`,
+  const p = spawn(process.execPath, ["server.js"], { env: { ...process.env, PORT: String(PORT), DB_FILE: ":memory:", LOG_PRIVATE: "1", STAFF_PASSWORD: "pw", SARVAM_API_KEY: "fake", LLM_UNDERSTANDING: "off", SARVAM_API_URL: `http://localhost:${fake.address().port}`,
     CACHE_DIR: cache, SMS_PROVIDER: "console", STAFF_CONTACTS: "", STAFF_PHONE: "", PUBLIC_URL: "", HIDE_LATER: "", TWILIO_SID: "", UPI_ID: "", PAYMENT_DEMO: "", ...extra }, stdio: ["ignore", "pipe", "pipe"] });
   p.stdout.on("data", d => log += d); p.stderr.on("data", d => log += d);
   for (let i = 0; i < 80; i++) { try { await fetch(B); break; } catch { await new Promise(r => setTimeout(r, 150)); } }

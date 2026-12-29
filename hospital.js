@@ -138,5 +138,9 @@ export const booking_stats = () => {              // impact page: bookings made 
   for (const r of rows) if (r.status === "booked") { const d = doc(r.doctorId)?.dept || "Other"; dept[d] = (dept[d] || 0) + 1; }
   return { made: rows.length, active: rows.filter(r => r.status === "booked").length, cancelled: rows.filter(r => r.status === "cancelled").length, newPatients: rows.filter(r => r.ptype === "new").length, dept };
 };
+// Staff dashboard: every appointment, also past and cancelled ones. Only the last 4 digits of a number; bookings of people who deleted their data are left out.
+export const all_bookings = (limit = 300) => db.prepare("SELECT * FROM appointments WHERE phone<>'' ORDER BY date DESC, time DESC LIMIT ?").all(limit).map(a => { const d = doc(a.doctorId), end = p => p ? String(p).slice(-4) : ""; return {
+  id: a.id, name: a.name, date: a.date, dateText: fmtDate(a.date), min: a.time, time: fmtTime(a.time), doctor: d?.name || "", dept: d?.dept || "", status: a.status, complaint: a.complaint || "", age: a.age ?? null, bookedBy: a.bookedBy || "", lang: a.lang || "", ptype: a.ptype || "",
+  confirmed: !!a.confirmed, pay: a.pay || "", created: a.created || null, phone: end(a.patientPhone || a.phone), callerEnd: end(a.phone) }; });
 export const upcoming_appointments = () => db.prepare("SELECT * FROM appointments WHERE status='booked' AND date>=? ORDER BY date,time").all(dkey(new Date()))   // doctor's page
   .map(a => { const d = doc(a.doctorId); return { id: a.id, name: a.name, date: a.date, dateText: fmtDate(a.date), time: fmtTime(a.time), doctor: d?.name, dept: d?.dept, complaint: a.complaint || "", age: a.age ?? null, bookedBy: a.bookedBy || "", lang: a.lang || "", ptype: a.ptype || "", confirmed: !!a.confirmed, pay: a.pay || "" }; });

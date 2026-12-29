@@ -24,7 +24,7 @@ for (const c of ["receipt TEXT", "paidAt INTEGER"]) try { db.exec(`ALTER TABLE p
 try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS one_booking_per_slot ON appointments (doctorId, date, time) WHERE status='booked'"); }   // never double book, even if two calls race
 catch (e) { console.log("Note: could not add the one-booking-per-slot rule (the database already has a double booking):", e.message); }
 const J = JSON.stringify, n = v => v ?? null;
-export const saveCall = s => db.prepare("INSERT OR REPLACE INTO calls VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+export const saveCall = s => s.forgot ? db.prepare("DELETE FROM calls WHERE id=?").run(s.id) : db.prepare("INSERT OR REPLACE INTO calls VALUES (?,?,?,?,?,?,?,?,?,?,?)")
   .run(n(s.id), n(s.phone), n(s.p?.name), n(s.lang), s.dir || "inbound", n(s.state), s.urgency || "", n(s.t0), s.last || Date.now(), J(s.transcript || []), J(s.p?.notes || []));
 export const recentCalls = k => db.prepare("SELECT id,name,lang,dir,state,urgency,started,last,phone,transcript FROM calls ORDER BY last DESC LIMIT ?").all(k).map(c => ({ ...c, phone: String(c.phone).slice(-4), transcript: JSON.parse(c.transcript || "[]").slice(-30), live: false }));
 export const allCallsLite = () => db.prepare("SELECT id,lang,started FROM calls").all();   // impact page counts

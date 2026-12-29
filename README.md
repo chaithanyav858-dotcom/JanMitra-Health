@@ -52,7 +52,7 @@ The doctor's list shows the patient's age and "Booked by Ravi, for their mother"
 
 - **Repeat at any time.** Say "repeat", "what?", "say again", "ಮತ್ತೆ ಹೇಳಿ" or "phir se", or press **0**. The AI says its last sentence again. Asking to repeat never counts as a misunderstanding.
 - **Speech speed.** The AI speaks at normal speed. Open the page with `?speed=0.9` to slow it down (natural pitch is kept), or `?speed=1.15` to speed it up.
-- **More time to answer.** The caller has 15 seconds to start answering, can pause for 1.5 seconds mid-sentence, and can talk for up to 30 seconds.
+- **More time to answer.** The caller has 15 seconds to start answering, can pause for about 1 second mid-sentence (open the page with `?pause=1500` for slower speakers), and can talk for up to 30 seconds.
 - **Confirmation before acting.** Bookings and cancellations are read back first: "Shall I confirm Dr. Anita Rao on Monday at 10 AM for Ramesh? Please say yes or no."
 - **Large, clear screen.** Big keys and buttons, large text and strong contrast. Everything also works by voice alone, with nothing to read.
 
@@ -116,6 +116,11 @@ Emergencies go to the staff list in `STAFF_CONTACTS`: HIGH urgency alerts everyo
 - On the web page, showing, moving or cancelling an existing booking needs a 4-digit SMS code. New bookings and emergencies never wait for a code.
 - Tracking and accept links expire. Session IDs are random.
 - Every caller hears that this is an AI and that the conversation is saved.
+- **"Delete my data".** A caller can say this at any time. After the SMS code and a clear yes, their name, number, calls, messages and health details are deleted, and upcoming appointments are cancelled. An emergency that staff are still handling is deleted after they close it.
+- **Automatic deletion.** After `KEEP_CALL_DAYS` (default 30) the words, names and full numbers of old calls, messages and alerts are deleted. Appointments stay, because they are the hospital's record.
+- **Clean terminal.** Phone numbers and callers' words are hidden. With `SMS_PROVIDER=console` the text of each SMS is still shown, because the terminal stands in for the phone.
+- **Staff see only what they need.** The staff page gets the last 4 digits of a number. Opening a location link needs a login and is written in the log.
+- **Not done yet:** the database file is not encrypted, and speech and text are sent to Sarvam to be understood, translated and voiced.
 
 ### Real phone calls (Twilio)
 
@@ -198,6 +203,8 @@ Copy `.env.example` to `.env` and fill in what you need. Never commit `.env`: it
 | `TWILIO_API_KEY`, `TWILIO_API_SECRET` | Optional Twilio API key for recordings and calls. Without it, the SID and token are used. |
 | `PUBLIC_URL` | The server's public `https` address (your ngrok URL). Needed for phone calls and for links in SMS. |
 | `LLM_UNDERSTANDING`, `LLM_TIMEOUT_MS` | `off` turns the LLM helper off. The timeout defaults to 1500 ms. |
+| `KEEP_CALL_DAYS` | Days before old call text, names and numbers are deleted (default 30, `0` = never). |
+| `LOG_PRIVATE` | `1` shows phone numbers and callers' words in the terminal, only for finding a bug. |
 | `TRACK_LINK_HOURS` | How long the staff live-location link works (default 6 hours). |
 | `REBOOK_RING_SECONDS` | How long to wait for a patient to answer a rebooking call (default 60). |
 | `AMBULANCE_DEMO`, `AMBULANCE_PASSWORD` | `1` and a password turn on the demo ambulance agency. `AMBULANCE_DEMO_SPEED` (default 10) is how many times faster than real it moves. |

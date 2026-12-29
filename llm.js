@@ -4,6 +4,7 @@
 // always come from the hospital's own data). Caller words are sent as data inside <caller> tags, never as instructions.
 // Phone numbers are removed before anything is sent. Docs: https://docs.sarvam.ai/api-reference/chat/chat-completions-v2.md
 import * as H from "./hospital.js";
+import { hideWords } from "./privacy.js";
 
 export const URL = process.env.SARVAM_LLM_URL || "https://api.sarvam.ai/v2/chat/completions", MODEL = "sarvam-105b";
 export const MIN_CONFIDENCE = 0.6;
@@ -132,7 +133,7 @@ export async function handleTurn(flow, s, said, raw, understandFn = understand, 
   }
   const phrase = needU && u.ok && u.data.confidence >= MIN_CONFIDENCE ? flow.canonical(snap, u.data) : null;
   const tag = u.ok ? (phrase ? "llm" : needU ? "rules (llm unsure)" : "rules") : `rules (llm ${u.reason})`;
-  console.log(`UNDERSTANDING ${tag} ${u.ms}ms step=${snap.step}${phrase ? ` -> "${phrase}"` : ""}`);
+  console.log(`UNDERSTANDING ${tag} ${u.ms}ms step=${snap.step}${phrase ? ` -> ${hideWords(phrase)}` : ""}`);
   flow.logUnderstanding(s, { by: phrase ? "llm" : "rules", ms: u.ms, reason: u.ok ? undefined : u.reason, intent: u.data?.intent });
   if (!phrase) return { en, by: "rules", ms: u.ms, late };
   restore(); en = flow.handle(s, phrase, phrase, said);                  // run the rules again on the LLM's plain phrase

@@ -15,9 +15,11 @@ import * as PAY from "./pay.js";
 import * as AT from "./attend.js";
 import * as AMB from "./ambulance.js";
 import * as tri from "./triage.js";
+import * as FG from "./forget.js";
 import { timesKept, longTimes } from "./say-check.js";
 import { check as safetyCheck } from "./safety.js";
-import { upcoming_appointments, get_appointment, FEE, get_family, set_family, booking_stats } from "./hospital.js";
+import { maskPhone, hideWords, hideQuotes, hideNumbers, maskDeep, staffView } from "./privacy.js";
+import { upcoming_appointments, all_bookings, dkey, get_appointment, FEE, get_family, set_family, booking_stats } from "./hospital.js";
  
 const KEY = process.env.SARVAM_API_KEY, API = process.env.SARVAM_API_URL || "https://api.sarvam.ai";   // URL override only for tests (a fake Sarvam)
 const app = express();
@@ -121,7 +123,7 @@ async function translate(text, to, from = "en-IN") {
     body: JSON.stringify({ input, source_language_code: from, target_language_code: to, model: "mayura:v1" }) }, 2, 8000); await check(r); return (await r.json()).translated_text || text; };
   let out = await ask(text);
   if (from === "en-IN" && !timesKept(text, out)) {   // the translation changed a clock time: try the times written another way, else keep the English sentence
-    out = await ask(longTimes(text)); const ok = timesKept(text, out); console.log(`Translation (${to}) changed a time: ${ok ? "second wording used" : "kept in English"}: ${text.slice(0, 90)}`); if (!ok) out = text;
+    out = await ask(longTimes(text)); const ok = timesKept(text, out); console.log(`Translation (${to}) changed a time: ${ok ? "second wording used" : "kept in English"}: ${hideWords(text)}`); if (!ok) out = text;
   }
   if (to === "kn-IN") out = out.replace(/^ಶರಿ(?=[\s,.])/, "ಸರಿ");   // the translator misspells "Okay" at the start of a sentence
   tcache.set(ck, out); return out;
@@ -149,7 +151,7 @@ async function stt(b64, mime) {             // speech in any Indian language -> 
   const type = (mime || "audio/webm").split(";")[0]; fd.append("file", new Blob([Buffer.from(b64, "base64")], { type }), /wav/.test(type) ? "a.wav" : "a.webm");   // phone recordings are WAV
   fd.append("model", "saaras:v2.5");
   const r = await sfetch(`${API}/speech-to-text-translate`, { method: "POST", headers: { "api-subscription-key": KEY }, body: fd });
-  await check(r); const j = await r.json(); console.log("heard:", j.transcript, j.language_code || ""); return { text: j.transcript || "", lang: j.language_code };
+  await check(r); const j = await r.json(); console.log("heard:", hideWords(j.transcript), j.language_code || ""); return { text: j.transcript || "", lang: j.language_code };
 }
  
 // ---------- SMS ----------
@@ -207,14 +209,16 @@ function pauseSMS(retryAfter) {                  // Retry-After is seconds or a 
 const smsLeft = p => { const max = +process.env.SMS_MONTHLY_LIMIT || (p === "httpsms" ? 200 : Infinity); return max === Infinity ? max : Math.max(0, max - db.sentSince(p, new Date(Date.now() - 30 * 864e5).toISOString())); };
 const SMS_RESERVE = () => process.env.SMS_RESERVE ? +process.env.SMS_RESERVE : 30;
 const isStaffPhone = p => esc.contacts().some(c => normPhone(c.phone) === p);   // staff already get every emergency alert: no second SMS as "family" to the same phone
-async function sendSMS(to, body, logBody, urgent) {            // SMS_PROVIDER: console | httpsms | twilio | whatsapp | android | fast2sms. Every attempt is saved in the database (messages table).
+async function sendSMS(to, body, logBody, urgent) {
+  if (!to) return "failed";                        // the number was deleted ("delete my data")
+  // SMS_PROVIDER: console | httpsms | twilio | whatsapp | android | fast2sms. Every attempt is saved in the database (messages table).
   const p = process.env.SMS_PROVIDER || "console"; let status = "sent", detail = "";
   if (!urgent && smsLeft(p) <= SMS_RESERVE()) {
-    console.log(`SMS NOT SENT to ${to}: only ${smsLeft(p)} left this month, kept for emergencies`);
+    console.log(`SMS NOT SENT to ${maskPhone(to)}: only ${smsLeft(p)} left this month, kept for emergencies`);
     try { db.logMessage({ provider: p, to, body: logBody || body, status: "failed", detail: "monthly limit: the rest is kept for emergencies" }); } catch {} return "failed";
   }
   if (p !== "console" && smsPausedUntil > Date.now()) {   // the gateway said "too many": do not hammer it, just record the miss
-    console.log(`${p}: SMS NOT SENT to ${to} (paused until ${new Date(smsPausedUntil).toLocaleTimeString()} after a rate limit)`);
+    console.log(`${p}: SMS NOT SENT to ${maskPhone(to)} (paused until ${new Date(smsPausedUntil).toLocaleTimeString()} after a rate limit)`);
     try { db.logMessage({ provider: p, to, body: logBody || body, status: "failed", detail: "rate limited: paused" }); } catch {} return "failed";
   }
   try {
@@ -236,9 +240,9 @@ async function sendSMS(to, body, logBody, urgent) {            // SMS_PROVIDER: 
       const r = await sfetch("https://www.fast2sms.com/dev/bulkV2", { method: "POST", headers: { authorization: process.env.FAST2SMS_KEY, "Content-Type": "application/json" },
         body: JSON.stringify({ route: "q", message: body, language: /[^\x00-\x7F]/.test(body) ? "unicode" : "english", numbers: to.replace(/\D/g, "").slice(-10) }) });
       const j = await r.json().catch(() => ({})); if (!(r.ok && j.return)) { status = "failed"; detail = `${r.status}: ${j.message || JSON.stringify(j)}`; }
-    } else { status = "printed"; console.log(`\n[SMS to ${to}]\n${body}\n`); }
+    } else { status = "printed"; console.log(`\n[SMS to ${maskPhone(to)}]\n${hideNumbers(body)}\n`); }   // SMS is off: the terminal stands in for the phone, so the text is shown
   } catch (e) { status = "failed"; detail = `${e.message} ${e.cause?.code || ""}`; }
-  if (status !== "printed") console.log(status === "sent" ? `${p}: SMS sent to ${to}` : `${p}: SMS FAILED to ${to} -> ${detail}`);
+  if (status !== "printed") console.log(status === "sent" ? `${p}: SMS sent to ${maskPhone(to)}` : `${p}: SMS FAILED to ${maskPhone(to)} -> ${hideNumbers(detail)}`);
   try { db.logMessage({ provider: p, to, body: logBody || body, status, detail }); } catch {}
   if (status === "sent" && smsLeft(p) !== Infinity) console.log(`SMS left this month: about ${smsLeft(p)}`);
   return status;
@@ -250,6 +254,12 @@ const HELLO = { "kn-IN": "Namaskara", "hi-IN": "Namaste", "ta-IN": "Vanakkam", "
 const sessions = {}, handoffs = db.allEscalations(), outbound = [];
 flow.reminders.push(...db.getReminders());           // reminders and the audit log survive a restart
 flow.audit.push(...db.recentAudit(200)); flow.setAuditSink(db.addAudit);
+FG.setup({ handoffs, audit: flow.audit, reminders: flow.reminders, forgot(phone, names) {      // copies in memory go too
+  for (const x of Object.values(sessions)) if (x.phone === phone) { Object.assign(x, { transcript: [], family: null, forgot: !x.handoff || x.handoff.handled }); if (x.forgot) x.p.name = null; }
+  for (const [k, v] of tcache) if (names.some(n => k.includes(n))) { tcache.delete(k); acache.delete(k.split("|")[0] + "|" + v); }
+  db.setReminders(flow.reminders);
+} });
+const cleanOld = () => { try { const r = FG.purgeOld(); if (r.calls + r.messages + r.alerts + r.log) { db.setReminders(flow.reminders); flow.logGlobal("old_data_deleted", r); console.log(`PRIVACY: details older than ${FG.keepDays()} days deleted: ${r.calls} calls, ${r.messages} messages, ${r.alerts} alerts, ${r.log} log lines`); } } catch (e) { console.error("old data:", e.message); } };
  
 // Speed: split into sentences, translate them in parallel, speak the first piece as soon as it is ready; the rest are fetched while it plays.
 // Measured with bulbul:v3: a voice takes about 0.35 s + 20 ms per letter to make, and plays for about 65 ms per letter. So the first piece is
@@ -320,14 +330,14 @@ function onEscalated(s) {                        // first escalation of a call: 
   if (s.handoff) {                               // already waiting for staff: only a new emergency changes that
     if (s.urgency !== "HIGH" || s.handoff.urgency === "HIGH") return;
     const { reason, summary, transcript } = flow.handoff(s); Object.assign(s.handoff, { reason, summary, transcript, problem: problemOf(s) }); esc.upgrade(s.handoff, esc.contacts());
-    db.saveEscalation(s.handoff); flow.logGlobal("escalation_upgraded", { handoff: s.handoff.id, reason }); console.log(`STAFF ALERT raised to HIGH: ${reason}`); ambulanceFor(s.handoff);
+    db.saveEscalation(s.handoff); flow.logGlobal("escalation_upgraded", { handoff: s.handoff.id, reason }); console.log(`STAFF ALERT raised to HIGH: ${hideQuotes(reason)}`); ambulanceFor(s.handoff);
     escalateNow(s.handoff).catch(e => console.error("staff alert failed:", e.message)); notifyFamily(s.handoff, s).catch(e => console.error("family alert failed:", e.message)); return;
   }
   const now = Date.now();                        // timing for the impact page: call start -> staff alert, and caller's words -> staff alert
   s.handoff = { ...flow.handoff(s), token: randomBytes(12).toString("hex"), callStart: s.t0, alertSec: Math.round((now - s.t0) / 100) / 10, detectMs: s.reqAt ? now - s.reqAt : null,
     patient: s.b?.patient?.name || s.p.name || "Unknown", problem: problemOf(s), callerEnd: String(s.phone).slice(-4), callback: s.phone, base: s.base }; handoffs.push(s.handoff);
   esc.open(s.handoff, esc.contacts());               // staff ladder: first contact (or everyone for HIGH) is alerted at once by escalateNow()
-  db.saveEscalation(s.handoff); console.log(`STAFF ALERT ${s.handoff.urgency}: ${s.handoff.reason}`); ambulanceFor(s.handoff);
+  db.saveEscalation(s.handoff); console.log(`STAFF ALERT ${s.handoff.urgency}: ${hideQuotes(s.handoff.reason)}`); ambulanceFor(s.handoff);
   escalateNow(s.handoff).catch(e => console.error("staff alert failed:", e.message));
   if (s.handoff.urgency === "HIGH") notifyFamily(s.handoff, s).catch(e => console.error("family alert failed:", e.message));
 }
@@ -357,7 +367,7 @@ app.post("/api/turn", wrap(async (req, res) => {
   if (o.status) return res.status(o.status).json({ error: o.error });
   const share = !o.error && shareFor(s); res.json(share ? { ...o, share } : o);
 }));
-const HINTS = { attend: "Press 1 for yes, or 2 for no", attendNo: "Press 1 for another day, or 2 to cancel", remindChoice: "Press 1 to confirm, 2 to reschedule, or 3 to cancel", offerChoice: "Press 1 for yes, or 2 for no", payAsk: "Press 1 to pay now by UPI, or 2 to pay at the hospital", confirm: "Press 1 for yes, or 2 for no", rescheduleConfirm: "Press 1 for yes, or 2 for no", cancelConfirm: "Press 1 for yes, or 2 for no" };   // what the page's keypad does at these questions
+const HINTS = { attend: "Press 1 for yes, or 2 for no", attendNo: "Press 1 for another day, or 2 to cancel", remindChoice: "Press 1 to confirm, 2 to reschedule, or 3 to cancel", offerChoice: "Press 1 for yes, or 2 for no", payAsk: "Press 1 to pay now by UPI, or 2 to pay at the hospital", confirm: "Press 1 for yes, or 2 for no", rescheduleConfirm: "Press 1 for yes, or 2 for no", cancelConfirm: "Press 1 for yes, or 2 for no", forgetConfirm: "Press 1 to delete everything, or 2 to keep it" };   // what the page's keypad does at these questions
 async function turnInner(s, body) {
   const req = { body }, res = { json: o => o };    // each step below returns what to say
   s.reqAt = Date.now();                            // the moment the caller's words reached us
@@ -407,12 +417,13 @@ async function turnInner(s, body) {
     if (!s.mode) {                                  // caller spoke at the menu instead of pressing a key
       if (/^\W*(one|1)\W*$/i.test(heard)) return emergency(heard);
       if (/^\W*(two|2)\W*$/i.test(heard)) { s.mode = "normal"; return say(ASK_LANG, { langSet: true, heard }); }
-      return miss(MENU_AGAIN, heard);
+      if (!CODES.includes(spoken) || !flow.isRequest(heard)) return miss(MENU_AGAIN, heard);
+      s.mode = "normal";                           // "I want to book an appointment for knee pain" at the menu: that is a normal call, in the language they spoke
     }
     const code = pickLang(heard) || pickLang(raw) || (CODES.includes(spoken) ? spoken : null);   // named language first, else the language they spoke in
     if (!code) return miss(ASK_LANG_AGAIN, heard);
     s.lang = code;
-    const out = await reply(s, flow.greet(s, HELLO[code])); warm(code); return res.json({ ...out, langSet: true, heard });
+    const out = await reply(s, flow.greet(s, HELLO[code], heard)); warm(code); return res.json({ ...out, langSet: true, heard });
   }
   const t0 = Date.now();
   const heardNow = req.body.silent ? { text: "" } : req.body.audio ? await hear(req.body) : { text: await translate(req.body.text || "", "en-IN", s.lang).catch(() => String(req.body.text || "")), lang: scriptLang(String(req.body.text || "")) };
@@ -687,6 +698,7 @@ app.post("/api/supervisor/ambulance/cancel", ambulanceAct("cancel", "staff"));
 
 async function finishCall(s) {                  // sends the summary SMS ONCE and saves the call; safe to call repeatedly
   if (s.finished) return; s.finished = true;
+  if (s.forgot) { db.saveCall(s); flow.logGlobal("call_ended", {}); return; }   // "delete my data": no summary SMS and nothing saved again
   if (s.attendId) AT.callEnded(s.attendId);         // "Are you coming?" was not answered: staff see it, the booking stays
   if (s.b?.offer && !s.b.offerDone) RB.callEnded(s.b.offer.ref);   // an offer call ended without a yes or no: staff follow up
   try {
@@ -722,6 +734,7 @@ async function remind(force = false) {          // sends due appointment reminde
   return n;
 }
 cron.schedule("* * * * *", () => remind(false));
+cleanOld(); setInterval(cleanOld, 3600000);       // KEEP_CALL_DAYS: at every start, then every hour
 app.post("/api/test-reminders/call", (req, res) => {   // demo button: the AI reminder call rings now, only for the number typed on the call page. No SMS, and the real reminders stay as they are.
   const last = String(req.body.phone || "").replace(/\D/g, "").slice(-10); if (last.length < 10) return res.json({ ok: false, reason: "Type your phone number in the box first." });
   const a = upcoming_appointments().map(x => get_appointment({ id: x.id })).find(x => x.phone.replace(/\D/g, "").endsWith(last));
@@ -756,7 +769,12 @@ app.post("/api/outbound/decline", (req, res) => { const c = outbound.find(o => o
 // ---------- Supervisor dashboard API ----------
 app.get("/api/supervisor/state", (_, res) => {
   const now = Date.now(), live = Object.values(sessions).map(x => ({ id: x.id, name: x.p.name || "(identifying)", lang: x.lang, state: x.state, step: x.step, urgency: x.urgency || "", started: x.t0, last: x.last || x.t0, live: !x.finished && now - (x.last || x.t0) < 120000, dir: x.dir || "inbound", channel: x.channel || "web", takeover: x.takeover?.by || null, phone: String(x.phone).slice(-4), transcript: (x.transcript || []).slice(-30) }));   // live transcript, in English
-  res.json({ now, ambulance: AMB.enabled(), calls: [...live, ...db.recentCalls(40).filter(c => !sessions[c.id])], escalations: [...handoffs].reverse().map(h => ({ ...h, esc: h.esc ? { round: h.esc.round, sent: h.esc.sent.slice(-6) } : null, status: esc.status(h, now), card: esc.card(h), ambulance: AMB.enabled() ? AMB.status(h, now) || { state: "none" } : null })), audit: flow.audit.slice(-200).reverse(), messages: db.recentMessages(30) });
+  res.json({ now, ambulance: AMB.enabled(), calls: [...live, ...db.recentCalls(40).filter(c => !sessions[c.id])], escalations: [...handoffs].reverse().map(h => ({ ...staffView(h), esc: h.esc ? { round: h.esc.round, sent: h.esc.sent.slice(-6).map(x => ({ to: x.to })) } : null, status: esc.status(h, now), card: esc.card(h), ambulance: AMB.enabled() ? AMB.status(h, now) || { state: "none" } : null })), audit: maskDeep(flow.audit.slice(-200).reverse()), messages: db.recentMessages(30) });
+});
+app.get("/api/supervisor/bookings", (_, res) => res.json({ now: Date.now(), today: dkey(new Date()), bookings: all_bookings().map(a => ({ ...a, attend: a.status === "booked" ? AT.label(get_appointment({ id: a.id })) : null })) }));   // appointments on the staff dashboard
+app.get("/api/supervisor/track", (req, res) => {   // the location link is made only when a logged-in staff member opens it, and that is written in the log
+  const h = handoffs.find(x => x.id === req.query.id); if (!h?.token) return res.status(404).send("This emergency has no location link.");
+  flow.logGlobal("staff_opened_location", { handoff: h.id, by: req.staff }); res.redirect(`/track.html?id=${encodeURIComponent(h.id)}&t=${h.token}`);
 });
 // ---------- Payment (pay.js): the caller said "pay now" -> UPI details by SMS. Staff check the money and mark it paid. ----------
 async function sendPayment(s, token) {

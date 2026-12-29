@@ -5,9 +5,11 @@ import * as RB from "./rebook.js";
 import * as PAY from "./pay.js";
 import * as AT from "./attend.js";
 import { KINDS } from "./triage.js";
+import { auditLine } from "./privacy.js";
+import { forgetPhone, upcoming } from "./forget.js";
 export const STATES = ["GREETING", "IDENTIFY", "INTENT", "BOOKING", "RESCHEDULE", "CANCEL", "INFO", "ESCALATED", "FOLLOW_UP", "ENDED"];
 export const audit = []; let sink = null; export const setAuditSink = fn => { sink = fn; };                                   // every tool call / state change (shown on supervisor page in Phase 4)
-const log = (s, type, detail) => { const e = { ts: new Date().toISOString(), call: s.id, name: s.p?.name, type, detail }; audit.push(e); sink?.(e); console.log("AUDIT", type, JSON.stringify(detail)); };
+const log = (s, type, detail) => { const e = { ts: new Date().toISOString(), call: s.id, name: s.forgot ? undefined : s.p?.name, type, detail }; audit.push(e); sink?.(e); console.log("AUDIT", type, auditLine(type, detail)); };
 const tool = (s, name, args) => { const r = H[name](args); log(s, "tool:" + name, { args, ok: r.ok }); return r; };
 const setState = (s, st) => { if (s.state !== st) log(s, "state", { from: s.state, to: st }); s.state = st; };
 
@@ -70,7 +72,7 @@ const ADVICE = /which (medicine|tablet)|what (medicine|tablet)|dosage|\bdose\b|s
 const HELP = "You can book, reschedule or cancel an appointment, or ask about doctor timings, fees, Ayushman Bharat, or how to reach the hospital.";
 const YES = /\b(yes|yeah|yep|sure|ok|okay|correct|confirm|go ahead|right|please do)\b/, NO = /\b(no|nope|not|don'?t|dont|keep)\b/;
 const BYE = /\b(bye|goodbye|good bye|that'?s all|that is all|nothing else|no thank|thank you|thanks)\b|^\s*(no|nope|nothing)\s*[.!]?\s*$/;
-const STATE_OF = { book: "BOOKING", reschedule: "RESCHEDULE", cancel: "CANCEL", queue: "INFO", prep: "INFO", timings: "INFO" };
+const STATE_OF = { book: "BOOKING", reschedule: "RESCHEDULE", cancel: "CANCEL", queue: "INFO", prep: "INFO", timings: "INFO", forget: "INFO" };
 
 const FULL = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"], MON = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const U = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9 };
@@ -87,7 +89,10 @@ function numWords(s) {                                  // "twenty two" / "twent
 }
 export const WARM = ["Are you a new patient, or have you visited us before?", "In a few words, what is the health problem?", "For example, fever, knee pain, or a skin rash.", "Welcome.", "How can I help you today?", "You can book, reschedule or cancel an appointment, or ask about doctor timings, fees, Ayushman Bharat, or how to reach the hospital.",
   "Which department or doctor?", "We have General Medicine, Cardiology, Orthopedics, Pediatrics, Gynecology, Dermatology, ENT.", "Which date would you like to come in?", "Which time suits you?",
-  "Is there anything else I can help you with?", "You will get a message with the details.", "Please arrive 15 minutes early.", "Take care.", "Goodbye.", "Which doctor would you like?", "I will choose the available doctor for you.", "Of course, I will book it for your mother.", "What is her name?", "Thank you.", "How old is she?", "How old is he?"];
+  "Is there anything else I can help you with?", "You will get a message with the details.", "Please arrive 15 minutes early.", "Take care.", "Goodbye.", "Which doctor would you like?", "I will choose the available doctor for you.", "Of course, I will book it for your mother.", "What is her name?", "Thank you.", "How old is she?", "How old is he?",
+  "First, may I have your name?", "Okay, I will help you book an appointment.", "Okay, an appointment for knee pain.", "Okay, an appointment for fever.",
+  // heard in most calls (counted over 33 scripted calls): saved once, then they play at once
+  "For your privacy, I have sent a 4 digit code by SMS to your phone.", "Thank you, your number is verified.", "Sorry, I did not understand.", "I am sorry, I am having trouble understanding.", "Which date would you like?", "Of course.", "Okay, let us try again.", "That is fine.", "Thank you, I have saved it.", "Does she have her own mobile phone?", "That is fine, the reminder will come to your phone.", "A doctor's consultation costs 300 rupees.", "JanMitra Hospital is on MG Road, next to the City Bus Stand.", "I am very sorry to hear that.", "Thank you, I have told the staff where you are.", "Alright, nothing was deleted.", "Please say yes or no.", "Please say or type the code.", "One more thing.", "Tell me a family member's phone number, so we can inform them if there is ever an emergency.", "If you do not want to, say no.", "For example, tomorrow, or Monday.", "I can also book an appointment for you.", "Would you like me to connect you to a staff member?", "Please keep your phone with you.", "I have asked a staff member to call you back.", "Is that right?", "We will inform them only in an emergency.", "If yes, tell me the number, and we will send her the reminder too.", "If not, just say no.", "You can pay by cash or UPI at the registration counter.", "Ayushman Bharat cards are accepted at this hospital.", "I have alerted our hospital staff, and they will call you back right away.", "If this is an emergency, please call 112, your local emergency number, now, or ask someone nearby to help you.", "If you can, tell us where you are, for example a nearby landmark.", "They have been alerted.", "Please stay on the line.", "This will delete your name, your phone number, your call history and your health details from this system.", "It cannot be undone.", "Should I delete everything?"];
 export function parseDate(low, now = new Date()) {
   low = numWords(low);
   const base = new Date(now.getFullYear(), now.getMonth(), now.getDate()), add = n => { const d = new Date(base); d.setDate(d.getDate() + n); return d; };
@@ -160,7 +165,7 @@ export function startOfferCall(s, o) {
 }
 export const newSession = phone => ({ id: Math.random().toString(36).slice(2, 8), lang: null, phone, state: "GREETING", step: "name", p: { requests: [], notes: [] }, b: {}, fails: 0, confused: 0, ptypeTries: 0, done: false, rate: [], t0: Date.now() });
 export const greetText = hello => `${hello}! I am JanMitra Health, an AI assistant for the hospital, not a person. This conversation is saved by the hospital. I cannot give medical advice. May I have your name?`;
-export function greet(s, hello) { setState(s, "IDENTIFY"); return greetText(hello); }
+export function greet(s, hello, heard) { setState(s, "IDENTIFY"); const ack = remember(s, heard); return ack ? greetText(hello).replace("May I have your name?", ack + " First, may I have your name?") : greetText(hello); }   // heard = what they said at the language question
 const EMERGENCY_MSG = "I am very sorry to hear that. I have alerted our hospital staff, and they will call you back right away. If this is an emergency, please call 112, your local emergency number, now, or ask someone nearby to help you.";
 const SUICIDE_MSG = "I am really sorry you are feeling this way, and I am glad you told me. You are not alone. I have alerted our staff, and someone will call you back right now. If you are in immediate danger, please call 112 or ask someone nearby to stay with you.";
 const note = (s, who, text) => (s.transcript ||= []).push({ ts: new Date().toISOString(), who, text });
@@ -225,7 +230,19 @@ const docOf = (low, pool = H.doctors) => pool.find(d => d.name.toLowerCase().rep
 const apptText = a => `${H.doctors.find(d => d.id === a.doctorId).name} on ${H.fmtDate(a.date)} at ${H.fmtTime(a.time)}`;
 const askDept = () => `Which department or doctor? We have ${H.list_departments().departments.join(", ")}.`;
 
-const PRIVATE = ["reschedule", "cancel", "queue"];  // these show or change existing bookings: the web page needs an SMS code first
+// "Delete my data": asked at any quiet moment of the call, only after the SMS code, and only after a clear yes.
+const FORGET = /\b(delete|remove|erase|wipe)\b(?! .*appointment).{0,30}\b(my|our|all|personal)\b.{0,25}\b(data|details|information|info|records?|history|everything)\b|\bforget (about )?me\b/;
+function askForget(s) {
+  const n = upcoming(s.phone).length; s.step = "forgetConfirm";
+  return ok(s, `This will delete your name, your phone number, your call history and your health details from this system. ${n ? `Your ${n === 1 ? "upcoming appointment" : n + " upcoming appointments"} will also be cancelled. ` : ""}It cannot be undone. Should I delete everything? Please say yes or no.`);
+}
+function doForget(s) {
+  const r = forgetPhone(s.phone); if (!r.ok) return more(s, "I could not delete your data now. Please ask at the registration counter.");
+  Object.assign(s, { forgot: true, done: true, family: null, transcript: [], b: {} }); s.p.notes = []; s.p.requests = []; s.p.booked = []; setState(s, "FOLLOW_UP");
+  log(s, "data_deleted", { calls: r.calls, appointments: r.appointments, open: r.open });         // proof that it was done, with no personal detail
+  return ok(s, `Your data is deleted${r.cancelled ? ", and your upcoming appointments are cancelled" : ""}. ${r.open ? "Our staff are still handling your emergency, so that record is deleted when they close it. " : ""}Thank you for calling JanMitra Health. Goodbye.`);
+}
+const PRIVATE = ["reschedule", "cancel", "queue", "forget"];  // these show or change existing bookings: the web page needs an SMS code first
 function startIntent(s, key, low) {
   if (PRIVATE.includes(key) && !s.verified) {
     s.p.intent = key; s.otpFor = { key, low }; s.step = "otp"; s.otpNeeded = true; log(s, "otp_sent", {});
@@ -233,10 +250,11 @@ function startIntent(s, key, low) {
   }
   s.p.intent = key; setState(s, STATE_OF[key]); s.b = {};
   if (key === "queue") return queue(s);
+  if (key === "forget") return askForget(s);
   if (key === "cancel" || key === "reschedule") return pickAppt(s, key);
   if (key === "book") {                          // the problem first: it picks the department and goes to the doctor in English
     s.b.trigger = low; s.b.pre = prefill(low);   // "Book Dr. Anita Rao tomorrow at 11 am for fever": keep every detail already given
-    const pr = s.b.pre.problem;
+    const pr = s.b.pre.problem || (caregiverOf(low) ? null : s.p.heard); s.p.heard = null;
     if (pr || (s.b.pre.doctor && s.b.pre.date)) { s.step = "problem"; s.b.problemText = pr || "Not stated"; return step(s, (pr || "").toLowerCase()); }
     s.step = "problem"; return ASK_PROBLEM;
   }
@@ -387,6 +405,13 @@ function anySwitch(s, low) {                       // no preference, and the tim
   b.doctor = d; b.slots = H.get_available_slots({ doctorId: d.id, date: b.date }).slots; b.offered = b.slots; b.page = 0; log(s, "doctor_chosen", { doctor: d.name, why: "free at the time asked for" });
   return `${d.name} is available at that time. `;
 }
+// The date, the time or a part of the day said before we asked for it ("knee pain, Thursday at 10 am"): kept, and used when that question comes up.
+function keepDetails(s, low) {
+  if (!["problem", "dept", "doctor", "date"].includes(s.step)) return;
+  if (s.step === "problem" && /\b(since|last|past|ago|from|started|began|yesterday|every|night|days|weeks?|months?|years?)\b/.test(low)) return;      // "fever since Monday" is about the illness
+  const day = s.step === "date" ? null : dateIn(low), tm = timeOf(low), rg = tm == null ? rangeOf(low) : null; if (!day && tm == null && !rg) return;
+  const p = (s.b.pre ||= {}); if (day) p.date = H.dkey(day); if (tm != null) { p.time = tm; p.range = null; } else if (rg && !rg.pick) { p.range = rg; p.time = null; }
+}
 function autofill(s, r) {                          // after each step, use details the caller already gave instead of asking again
   const p = s.b?.pre; if (!p) return r;
   for (let i = 0; i < 4; i++) {
@@ -455,10 +480,11 @@ function step(s, low) {
       return `Is ${b.pp.slice(3).split("").join(" ")} right? Please say yes or no.`;
     }
     case "infoDept": case "prepDept": case "dept": {
-      const d = docOf(low), dept = d?.dept || deptOf(low);
+      const d = docOf(low), dept = d?.dept || deptOf(low) || symptomDept(low);
       if (!dept) return fail(s, askDept());
       if (s.step === "prepDept") return more(s, tool(s, "get_visit_instructions", { dept }).text);
       const docs = tool(s, "list_doctors", { dept }).doctors;
+      if (s.step === "infoDept" && symptomDept(low) && !deptOf(low)) s.p.heard = b.problemText || prefill(low).problem;
       if (s.step === "infoDept") return more(s, (d ? [d] : docs).map(x => H.doctor_timings(x) + ".").join(" "));
       if (d) { b.doctor = d; s.step = "date"; return `Certainly. ${d.name} in ${dept}. Which date would you like to come in?`; }
       if (docs.length === 1) { b.doctor = docs[0]; s.step = "date"; return `${dept} has ${docs[0].name}. Which date would you like to come in?`; }
@@ -587,6 +613,7 @@ function step(s, low) {
       if (!b.appts[i]) return fail(s, "Please say first or second.");
       return chooseAppt(s, b.appts[i]);
     }
+    case "forgetConfirm": return NO.test(low) ? more(s, "Alright, nothing was deleted.") : YES.test(low) ? doForget(s) : fail(s, "Please say yes to delete everything, or no to keep it.");
     case "cancelConfirm": {
       if (NO.test(low)) return more(s, "Alright, I have kept your appointment as it is.");
       if (YES.test(low) || /cancel|remove|delete/.test(low)) { const r = tool(s, "cancel_appointment", { id: b.appt.id }); s.p.requests.push(`Cancelled ${apptText(r.appt)} (ID ${r.appt.id})`); unschedule(r.appt.id); return more(s, "Your appointment has been cancelled." + (["paid", "claimed"].includes(r.appt.pay) ? " For the money you paid, please ask at the registration counter." : "")); }
@@ -626,25 +653,29 @@ function handleInner(s, said, raw) {
     s.step = s.prevStep; s.fails = 0; return "Okay, let us try again. " + s.lastAsk;
   }
   if (s.state === "IDENTIFY" && s.step === "name") {
-    const a = info(s, low); if (a) { s.p.notes.push(a); return ok(s, a + " May I have your name?"); }   // many callers ask "how much?" before anything else
-    const name = t.replace(/^(my name is|i am|i'm|this is|it is|it's|name is|call me)\s+/i, "").replace(/[^\p{L}\s'-]/gu, "").trim().split(/\s+/).slice(0, 3).join(" ");
+    const a = info(s, low), { name, rest } = nameIn(t), ack = remember(s, rest);
+    if (a && !name) { s.p.notes.push(a); return ok(s, a + " May I have your name?"); }   // many callers ask "how much?" before anything else
+    if (!name && ack) return ok(s, ack + " First, may I have your name?");
     if (!name) return fail(s, "Sorry, I did not catch your name. Could you say it again?");
-    s.p.name = name; s.step = "ptype"; return ok(s, `Thank you ${name}. Are you a new patient, or have you visited us before?`);
+    s.p.name = name; s.step = "ptype"; return ok(s, `Thank you ${name}. ${ack ? ack + " " : ""}${ASK_PTYPE}`);
   }
   if (["doctor", "date", "slot", "confirm", "rescheduleConfirm", "pick"].includes(s.step)) for (const [re, w] of MISHEARD) low = low.replace(re, w);
+  if (s.step === "date" && /^\W*(along )?with\W*$/.test(low)) low = "tomorrow";      // the single word "naale" really comes back as "Along with"; the date is read back before booking
   if (s.state === "IDENTIFY" && s.step === "ptype") {
-    let k = /\b(came|come|been|visited|was) (to you |to the hospital |here )?(first|before|earlier|already)\b/.test(low) && !/\b(not|never|n'?t|time)\b/.test(low) ? "returning"   // "I have come before" is often translated as "I came first"
+    const ack = remember(s, t);                    // "I want an appointment for knee pain" instead of an answer: keep it, and only a clear "new" or "visited" counts as the answer
+    let k = ack ? (/\b(new patient|first time|never (been|come|came|visited)|hosa)\b/.test(low) ? "new" : /\b(returning|visited|(came|come|been) (here |to you )?before|old patient|existing patient|haleya)\b/.test(low) ? "returning" : null) : /\b(came|come|been|visited|was) (to you |to the hospital |here )?(first|before|earlier|already)\b/.test(low) && !/\b(not|never|n'?t|time)\b/.test(low) ? "returning"   // "I have come before" is often translated as "I came first"
       : /\b(new|first|never|not|hosa)\b/.test(low) ? "new" : /\b(return|returning|old|before|already|existing|visited|again|yes|haleya)\b/.test(low) ? "returning" : null;
     let note = "";
-    if (!k) { if (++s.ptypeTries < 2) { s.failed = true; return "Please say new patient, or returning patient."; } k = "new"; note = "That is fine, I will note you as a new patient. "; }
+    if (!k) { if (++s.ptypeTries < 2) { s.failed = !ack; return ack ? `${ack} ${ASK_PTYPE}` : "Please say new patient, or returning patient."; } k = "new"; note = "That is fine, I will note you as a new patient. "; }
     s.p.patientType = k;
     if (k === "new" && !s.family) { s.step = "family"; return ok(s, note + "Welcome. " + ASK_FAMILY); }
-    setState(s, "INTENT"); s.step = "intent"; return ok(s, note + "Welcome. How can I help you today? " + HELP);
+    return toIntent(s, note + "Welcome.");
   }
   if (s.state === "IDENTIFY" && (s.step === "family" || s.step === "familyConfirm")) return familyStep(s, t, low);
-  if (["confirm", "rescheduleConfirm", "cancelConfirm"].includes(s.step) && /^\W*[12]\W*$/.test(low)) return step(s, low.includes("1") ? "yes" : "no");   // keypad: 1 = yes, 2 = no
+  if (["confirm", "rescheduleConfirm", "cancelConfirm", "forgetConfirm"].includes(s.step) && /^\W*[12]\W*$/.test(low)) return step(s, low.includes("1") ? "yes" : "no");   // keypad: 1 = yes, 2 = no
   if (s.step === "otp") return otpStep(s, low);
   if (s.step === "payAsk") return payStep(s, low);
+  keepDetails(s, low);
   if (s.step === "problem") { s.b.problemText = t; return step(s, low); }   // describing symptoms here is expected, not a request for medical advice
   if (/\b(bye|goodbye|good bye)\b/.test(low)) return end(s);
   if (ADVICE.test(low)) return ok(s, "I am an AI assistant, so I cannot give medical advice or suggest medicines. I can book you an appointment with a doctor, or connect you to a staff member. What would you like?");
@@ -653,10 +684,14 @@ function handleInner(s, said, raw) {
     if (a) { s.b.q ||= [...(s.transcript || [])].reverse().find(x => x.who === "ai")?.text || ""; s.p.notes.push(a); return ok(s, a + " Now, back to your booking. " + s.b.q); }
     s.b.q = null;
   }
+  if (s.step === "forgetConfirm") return step(s, low);
+  if (s.state !== "IDENTIFY" && FORGET.test(low)) return startIntent(s, "forget", low);
   if (/never ?mind|start over|go back|forget it/.test(low)) { s.step = "intent"; s.b = {}; setState(s, "INTENT"); return ok(s, "No problem. " + HELP); }
 
-  const hit = INTENTS.find(([, , re]) => re.test(low));
-  if (s.step === "intent" || s.step === "more") {   // "is it free with Ayushman?", "how much is the fee?", "where is the hospital?": answered from the hospital's own list
+  const books = /\b(want|need|like|have|wish) to book\b|\bbook (an?|my|the|me an?) (\w+ )?(appointment|doctor)/.test(low) && !/re-?schedul|cancel/.test(low);      // "I want to book, which doctors are available?" is a booking, not a question about timings
+  const hit = books ? INTENTS.find(x => x[0] === "book") : INTENTS.find(([, , re]) => re.test(low));
+  if (s.step === "intent" || s.step === "more") {
+    if (!books) { const p = symptomDept(low) && !caregiverOf(low) && prefill(low).problem; if (p) s.p.heard = p; }      // "which doctor is there for skin rash?" ... "okay, book it": the problem is known   // "is it free with Ayushman?", "how much is the fee?", "where is the hospital?": answered from the hospital's own list
     const a = !caregiverOf(low) && info(s, low); if (a) return more(s, a);
   }
   if ((s.step === "intent" || s.step === "more") && !hit && caregiverOf(low)) {   // "my mother has knee pain": that is a booking for her
@@ -674,7 +709,37 @@ function handleInner(s, said, raw) {
   return step(s, low);
 }
 
-const toIntent = (s, say) => { setState(s, "INTENT"); s.step = "intent"; s.b = {}; return ok(s, say + " How can I help you today? " + HELP); };
+// ---------- What the caller asked for before we knew their name ----------
+// People say "I want to book an appointment for knee pain" at the first question, whatever it was. It is kept (s.early), said back, and used as soon as the name is known.
+export const ASK_PTYPE = "Are you a new patient, or have you visited us before?";
+const FILLER = /^\s*(?:(?:yeah|yes|yep|hello|hi|hey|ok|okay|sure|uh|um|hmm|so|actually|sir|madam|namaste|namaskara|good (?:morning|afternoon|evening))\b[\s,.!]*)+/i;
+const SENTENCE = /^(i|i'm|i've|we|my|can|could|please|is|are|do|does|did|what|which|when|where|how|who|why|there|he|she|the|want|need|book|for|tell|give)\b/i;
+const requestIn = low => { const hit = INTENTS.find(([, , re]) => re.test(low)), d = symptomDept(low), long = low.trim().split(/\s+/).length > 2; return hit || (d && (d !== "Pediatrics" || long)) || (long && caregiverOf(low)); };   // "Baby" and "Baby Rani" are names, not a child's illness
+export const isRequest = text => !!requestIn(String(text || "").replace(FILLER, "").toLowerCase());
+export function remember(s, text) {                // -> what to say back, or null when nothing was asked
+  const t = String(text || "").replace(FILLER, "").trim(), low = t.toLowerCase(); if (!t || !requestIn(low)) return null;
+  if (!String(s.early || "").toLowerCase().includes(low)) s.early = [s.early, t].filter(Boolean).join(". ").slice(-400);
+  const all = s.early.toLowerCase(), key = INTENTS.find(([, , re]) => re.test(all))?.[0], pr = prefill(all).problem?.replace(/^(i have|i've|i am having|i'm having|having|i got)( got)? (an? |some )?/i, "");
+  if (!/\bbook|appointment/.test(all) && key && key !== "book") return "Okay, I will help you with that.";
+  if (key === "reschedule") return "Okay, I will help you change your appointment.";
+  if (key === "cancel") return "Okay, I will help you cancel your appointment.";
+  return pr && pr.split(/\s+/).length <= 4 && !/^(my|i|he|she|we|our|his|her)\b/i.test(pr) ? `Okay, an appointment for ${pr.toLowerCase()}.` : "Okay, I will help you book an appointment.";
+}
+function nameIn(t) {                               // "My name is Ramesh, I want to book..." -> the name, and the rest of the sentence
+  t = t.replace(FILLER, "").trim(); const word = "[\\p{L}'-]+", more = "(?:\\s+(?!I\\b)\\p{Lu}[\\p{L}'-]*){0,2}";
+  const m = t.match(new RegExp(`(?:\\b[Mm]y name(?: is|'s)|\\b[Nn]ame is|\\b[Mm]yself|\\b[Cc]all me)\\s+(${word}${more})`, "u")) || t.match(new RegExp(`\\b(?:I am|I'm|i am|i'm|[Tt]his is|[Ii]t is|[Ii]t's)\\s+(\\p{Lu}[\\p{L}'-]*${more})`, "u"));
+  if (m && requestIn(t.toLowerCase()) && !requestIn(m[1].toLowerCase())) return { name: m[1], rest: (t.slice(0, m.index) + " " + t.slice(m.index + m[0].length)).replace(/^[\s,.]*(and\b)?[\s,.]*/i, "") };
+  if (requestIn(t.toLowerCase())) {                // "Ramesh, I want to book an appointment"
+    const c = t.match(/^([^,.]+)[,.]\s*(\S.*)$/); return c && c[1].split(/\s+/).length <= 3 && !SENTENCE.test(c[1]) && !requestIn(c[1].toLowerCase()) ? { name: c[1].trim(), rest: c[2] } : { name: "", rest: t };
+  }
+  const x = t.replace(/^(my name is|my name's|myself|i am|i'm|this is|it is|it's|name is|call me)\s+/i, "").replace(/[^\p{L}\s'-]/gu, "").trim().split(/\s+/);
+  return { name: x.length > 3 && SENTENCE.test(x[0]) ? "" : x.slice(0, 3).join(" "), rest: "" };       // a whole sentence is not a name
+}
+const toIntent = (s, say) => {
+  setState(s, "INTENT"); s.step = "intent"; s.b = {}; const early = s.early; s.early = null;
+  if (early) { const past = s.skipPast; s.skipPast = true; const r = handleInner(s, early); s.skipPast = past; if (!s.failed || s.step !== "intent") { s.failed = false; return [say, r].filter(Boolean).join(" "); } s.failed = false; }      // it was checked for danger when it was said
+  return ok(s, [say, "How can I help you today?", HELP].filter(Boolean).join(" "));
+};
 function familyStep(s, t, low) {
   const b = s.b, spaced = n => n.slice(3).split("").join(" ");
   if (s.step === "familyConfirm") {
@@ -689,7 +754,7 @@ function familyStep(s, t, low) {
   if (ph && ph === s.phone) return "That is your own number. Please tell me a family member's number, or say skip.";
   const hit = INTENTS.find(([, , re]) => re.test(low));
   if (!ph && !/\d{3}/.test(low) && (symptomDept(low) || caregiverOf(low) || (hit && hit[0] !== "cancel"))) {   // they went straight to their problem: help with that, do not insist on a number
-    setState(s, "INTENT"); s.step = "intent"; s.b = {}; return handleInner(s, t);
+    s.early = [s.early, t].filter(Boolean).join(". "); return toIntent(s, "");
   }
   if (ph) { b.family = ph; s.step = "familyConfirm"; return ok(s, `I heard ${spaced(ph)}. Is that right?`); }
   if (/\b(no|nope|skip|later|nobody|no one|not now|don'?t have|none)\b/.test(low) || (b.familyTries = (b.familyTries || 0) + 1) >= 2) return toIntent(s, "That is fine.");

@@ -85,8 +85,8 @@ $("typed").onkeydown=e=>{if(e.key==="Enter"&&e.target.value){const t=e.target.va
 // a caller's voice jumps well above it. Open the page with ?debug to see the live numbers, and ?barge=N to change the minimum.
 const Q=new URLSearchParams(location.search),DEBUG=Q.has("debug"),BARGE_MIN=+Q.get("barge")||12,SPEECH=16;
 // Elderly-friendly pace: the AI speaks a little slower (pitch kept natural; ?speed=1 for normal), and the caller gets more time:
-// 15 s to start answering, a 1.5 s pause before we treat the answer as finished, and up to 30 s per answer.
-const SPEED=+Q.get("speed")||1,WAIT_START=15000,PAUSE_END=1500,MAX_ANSWER=30000;
+// 15 s to start answering, a 1.1 s pause (?pause=1500 for a slow speaker) before we treat the answer as finished, and up to 30 s per answer.
+const SPEED=+Q.get("speed")||1,WAIT_START=15000,PAUSE_END=Math.min(4000,Math.max(700,+Q.get("pause")||1100)),MAX_ANSWER=30000;
 async function micOn(){if(mic)return true;try{
   const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
   const ctx=new AudioContext(),an=ctx.createAnalyser();an.fftSize=1024;ctx.createMediaStreamSource(st).connect(an);
