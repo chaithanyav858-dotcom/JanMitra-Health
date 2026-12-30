@@ -98,13 +98,14 @@ const normPhone = p => { const d = String(p || "").replace(/\D/g, ""); return d.
 // so even the first call after a restart answers them instantly. Only fixed sentences are stored: never a caller's name or details.
 const CACHE = process.env.CACHE_DIR || "cache";   // CACHE_DIR: tests use a throwaway folder
  try { mkdirSync(CACHE, { recursive: true }); } catch {}
-const cfile = (lang, en) => `${CACHE}/${createHash("sha1").update(lang + "|" + en).digest("hex").slice(0, 20)}.json`;
+const SAVED = process.env.CACHE_DIR ? [CACHE] : [CACHE, "voices"];   // voices/ is in git, so a new server (Render) starts with the clips and does not pay for them again
+const cname = (lang, en) => `${createHash("sha1").update(lang + "|" + en).digest("hex").slice(0, 20)}.json`;
 const warmed = new Set();
 async function warmOne(en, lang, already) {      // already = the text is in that language already (no translation)
-  const f = cfile(lang, en);
-  try { const c = JSON.parse(readFileSync(f, "utf8")); if (!already) tcache.set(lang + "|" + en, c.t); acache.set(lang + "|" + c.t, c.a); return; } catch {}
+  const f = cname(lang, en);
+  for (const d of SAVED) try { const c = JSON.parse(readFileSync(`${d}/${f}`, "utf8")); if (!already) tcache.set(lang + "|" + en, c.t); acache.set(lang + "|" + c.t, c.a); return; } catch {}
   const t = already ? en : await translate(en, lang), a = await tts(t, lang);
-  if (a) try { writeFileSync(f, JSON.stringify({ en, t, a })); } catch {}
+  if (a) try { writeFileSync(`${CACHE}/${f}`, JSON.stringify({ en, t, a })); } catch {}
 }
 let live = 0;                                    // replies being made right now: warming waits for them
 const calm = async () => { while (live) await new Promise(r => setTimeout(r, 150)); };

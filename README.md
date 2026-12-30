@@ -305,6 +305,7 @@ Practise once. If the Wi-Fi is slow, type in the call page's text box instead of
 | `server.js` | Web server, `converse()` (one conversation for browser and phone), menu, language, speech, translation, SMS, staff APIs |
 | `flow.js` | Conversation steps: identify, book, reschedule, cancel, offers, escalate |
 | `safety.js` | Emergency red-flag rules |
+| `voices/` | The fixed sentences, already voiced (English, Kannada, Hindi, Bengali), so a new server does not pay Sarvam for them at every start. No names or numbers. If you change a fixed sentence, start the server once and copy the new files from `cache/` to `voices/` |
 | `triage.js`, `evaluate-ai.js` | LLM emergency check, and its test against the real API |
 | `llm.js` | LLM helper (Sarvam `sarvam-105b`): understanding only, checked against the hospital data |
 | `escalation.js` | Staff alert ladder, accept and resolve |
